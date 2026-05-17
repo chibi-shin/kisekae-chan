@@ -9,6 +9,76 @@
 namespace stackchan::rfid {
 
 // ---------------------------------------------------------------------------
+// NDEF TLV stripper (auto-detect wrapper written by third-party NFC apps)
+//
+// Handles NDEF messages with External Type "stackchan.io:tag".
+// Returns pointer to the inner SCTagFormat v1 payload, or nullptr if the
+// data is not NDEF-wrapped (i.e. it is raw SCTagFormat v1 – also fine).
+//
+// Supports:
+//   - 1-byte and 3-byte TLV length fields (L < 255 and L >= 255)
+//   - Short Record (SR flag) and normal records
+//   - ID field (IL flag, skipped)
+// ---------------------------------------------------------------------------
+static const uint8_t* stripNdefWrapper(const uint8_t* data, size_t len, size_t* outLen)
+{
+    // Must start with NDEF Message TLV type byte 0x03
+    if (!data || len < 3 || data[0] != 0x03) return nullptr;
+
+    size_t i = 1;
+
+    // TLV length
+    size_t msgLen;
+    if (data[i] == 0xFF) {
+        if (len < i + 3) return nullptr;
+        msgLen = ((size_t)data[i + 1] << 8) | data[i + 2];
+        i += 3;
+    } else {
+        msgLen = data[i++];
+    }
+    if (len < i + msgLen) return nullptr;
+
+    // NDEF Record header
+    if (i >= len) return nullptr;
+    uint8_t hdr = data[i++];
+    bool sr     = (hdr >> 4) & 0x01;  // Short Record
+    bool il     = (hdr >> 3) & 0x01;  // ID Length present
+    // (TNF and type are not validated – firmware accepts any external type)
+
+    if (i >= len) return nullptr;
+    uint8_t typeLen = data[i++];
+
+    // Payload length (1 byte if SR, 4 bytes otherwise)
+    size_t payloadLen;
+    if (sr) {
+        if (i >= len) return nullptr;
+        payloadLen = data[i++];
+    } else {
+        if (i + 4 > len) return nullptr;
+        payloadLen =
+            ((size_t)data[i] << 24) | ((size_t)data[i + 1] << 16) | ((size_t)data[i + 2] << 8) | (size_t)data[i + 3];
+        i += 4;
+    }
+
+    // Skip ID field
+    if (il) {
+        if (i >= len) return nullptr;
+        uint8_t idLen = data[i++];
+        if (i + idLen > len) return nullptr;
+        i += idLen;
+    }
+
+    // Skip Type field
+    if (i + typeLen > len) return nullptr;
+    i += typeLen;
+
+    // Payload starts here
+    if (i + payloadLen > len) return nullptr;
+    *outLen = payloadLen;
+    return data + i;
+}
+
+// ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
 
@@ -33,11 +103,28 @@ size_t TagParser::pixelDataSize(uint8_t w, uint8_t h, uint8_t fmt)
 
 std::optional<ParsedTag> TagParser::parse(const uint8_t* data, size_t len)
 {
+    // 0. Auto-detect NDEF wrapper (written by third-party apps like NFC Tools).
+    //    If the tag starts with 0x03 (NDEF TLV), strip the wrapper and treat
+    //    the inner payload as the raw SCTagFormat v1 binary.
+    //    Tags written by our own app start with 'S' (0x53) and skip this step.
+    const uint8_t* payload = data;
+    size_t payloadLen      = len;
+    if (len > 0 && data[0] == 0x03) {
+        size_t stripped      = 0;
+        const uint8_t* inner = stripNdefWrapper(data, len, &stripped);
+        if (inner) {
+            payload    = inner;
+            payloadLen = stripped;
+        }
+        // If stripping failed (malformed NDEF), fall through to magic check
+        // which will correctly reject the data.
+    }
+
     // 1. Minimum size check
-    if (!data || len < kHeaderSize) return std::nullopt;
+    if (!payload || payloadLen < kHeaderSize) return std::nullopt;
 
     // 2. Magic check
-    const auto& hdr = *reinterpret_cast<const TagHeader*>(data);
+    const auto& hdr = *reinterpret_cast<const TagHeader*>(payload);
     if (hdr.magic[0] != kMagic0 || hdr.magic[1] != kMagic1 || hdr.magic[2] != kMagic2 || hdr.magic[3] != kMagic3) {
         return std::nullopt;
     }
@@ -54,7 +141,7 @@ std::optional<ParsedTag> TagParser::parse(const uint8_t* data, size_t len)
     size_t palSize  = paletteSize(hdr.pixel_format);
     size_t pxSize   = pixelDataSize(hdr.width, hdr.height, hdr.pixel_format);
     size_t required = kHeaderSize + palSize + pxSize;
-    if (len < required) return std::nullopt;
+    if (payloadLen < required) return std::nullopt;
 
     // 6. Build OverlayImage
     overlay::OverlayImage img;
@@ -74,7 +161,7 @@ std::optional<ParsedTag> TagParser::parse(const uint8_t* data, size_t len)
     }
 
     // Palette: each entry is 3 bytes (R, G, B), index 0 = transparent
-    const uint8_t* palPtr = data + kHeaderSize;
+    const uint8_t* palPtr = payload + kHeaderSize;
     size_t numColors      = palSize / 3;
     img.palette.resize(numColors + 1);  // entry 0 is transparent placeholder
 
@@ -91,7 +178,7 @@ std::optional<ParsedTag> TagParser::parse(const uint8_t* data, size_t len)
     }
 
     // Pixel data
-    const uint8_t* pxPtr = data + kHeaderSize + palSize;
+    const uint8_t* pxPtr = payload + kHeaderSize + palSize;
     img.pixels.assign(pxPtr, pxPtr + pxSize);
 
     // 7. Build OverlayConfig
