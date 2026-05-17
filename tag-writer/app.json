@@ -1,0 +1,41 @@
+{
+  "expo": {
+    "name": "StackChan Tag Writer",
+    "slug": "stackchan-tag-writer",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "scheme": "stackchan-tag-writer",
+    "userInterfaceStyle": "dark",
+    "ios": {
+      "supportsTablet": false,
+      "bundleIdentifier": "com.stackchan.tagwriter",
+      "infoPlist": {
+        "NFCReaderUsageDescription": "NFC機能を使ってNTAG215タグにStackChan用画像データを書き込みます。",
+        "NSPhotoLibraryUsageDescription": "ドット絵に変換する画像を選択します。",
+        "NSCameraUsageDescription": "カメラで撮影した画像をドット絵に変換します。",
+        "ITSAppUsesNonExemptEncryption": false
+      }
+    },
+    "android": {
+      "package": "com.stackchan.tagwriter",
+      "permissions": [
+        "android.permission.NFC"
+      ]
+    },
+    "plugins": [
+      [
+        "react-native-nfc-manager",
+        {
+          "nfcPermission": "NFC機能を使ってNTAG215タグに書き込みます。",
+          "selectIdentifiers": [],
+          "systemCodes": []
+        }
+      ]
+    ],
+    "extra": {
+      "eas": {
+        "projectId": "ca1076f0-13be-422d-b09c-65773e32b2b5"
+      }
+    }
+  }
+}

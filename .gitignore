@@ -1,2 +1,13 @@
 .DS_Store
 .idea/
+
+# tag-writer (React Native / Expo)
+tag-writer/node_modules/
+tag-writer/.expo/
+tag-writer/ios/
+tag-writer/android/
+tag-writer/dist/
+tag-writer/web-build/
+tag-writer/coverage/
+tag-writer/*.log
+tag-writer/credentials.json

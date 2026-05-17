@@ -1,0 +1,23 @@
+{
+    "extends": "expo/tsconfig.base",
+    "compilerOptions": {
+        "strict": true,
+        "paths": {
+            "@encoder/*": [
+                "./src/encoder/*"
+            ],
+            "@screens/*": [
+                "./src/screens/*"
+            ],
+            "@components/*": [
+                "./src/components/*"
+            ],
+            "@store/*": [
+                "./src/store/*"
+            ],
+            "@nfc/*": [
+                "./src/nfc/*"
+            ]
+        }
+    }
+}

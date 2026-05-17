@@ -1,0 +1,14 @@
+# Dependencies are installed fresh on EAS build servers
+node_modules/
+
+# Build artifacts
+android/
+ios/
+
+# Test files
+__tests__/
+coverage/
+
+# Editor
+.vscode/
+*.log
