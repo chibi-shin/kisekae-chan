@@ -991,3 +991,15 @@ menu "BLE prph Configuration"
             Use this option to enable resolving peer's address.
 
 endmenu
+
+menu "StackChan Extensions"
+
+config RFID_TAG_FEATURE
+    bool "Enable RFID Tag Overlay Feature"
+    default y
+    help
+        Enables the WS1850S (MFRC522-compatible) I2C NFC reader support.
+        When enabled, SCTagFormat v1 NTAG215 tags are decoded and displayed
+        as animated overlay images on the StackChan face.
+
+endmenu
