@@ -27,6 +27,8 @@ constexpr uint8_t kFmtMono = 0;  ///< 1 bpp, no palette
 constexpr uint8_t kFmt2bpp = 1;  ///< 2 bpp, 4-color palette (3 bytes × 4 = 12 bytes)
 constexpr uint8_t kFmt4bpp = 2;  ///< 4 bpp, 16-color palette (3 bytes × 16 = 48 bytes)
 
+constexpr uint8_t kCompressionFlag = 0x80;  ///< Bit 7: compression flag (1 = compressed)
+
 // ---------------------------------------------------------------------------
 // Layer constants (header byte 7)
 // ---------------------------------------------------------------------------

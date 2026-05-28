@@ -7,6 +7,7 @@
 #include <stackchan/rfid/rfid_manager.h>
 #include <stackchan/overlay/overlay.h>
 #include <stackchan/stackchan.h>
+#include <apps/common/toast/toast.h>
 #include <hal/hal.h>
 #include <mooncake_log.h>
 
@@ -55,6 +56,11 @@ void AppRfidTag::onOpen()
         mclog::tagInfo(getAppInfo().name, "Decorator added, id={}", _decorator_id);
     });
 
+    _conn_raw = GetRfidManager().onTagRawDetected.connect([this]() {
+        mclog::tagInfo(getAppInfo().name, "onTagRawDetected \u2013 non-SCTagFormat tag");
+        view::pop_a_toast("NFC \u30bf\u30b0\u691c\u51fa (\u672a\u5bfe\u5fdc\u5f62\u5f0f)", view::ToastType::Info, 2000);
+    });
+
     _conn_removed = GetRfidManager().onTagRemoved.connect([this]() {
         mclog::tagInfo(getAppInfo().name, "onTagRemoved handler");
 
@@ -88,8 +94,10 @@ void AppRfidTag::onClose()
     // Disconnect signal handlers
     GetRfidManager().onTagDetected.disconnect(_conn_detected);
     GetRfidManager().onTagRemoved.disconnect(_conn_removed);
+    GetRfidManager().onTagRawDetected.disconnect(_conn_raw);
     _conn_detected = -1;
     _conn_removed  = -1;
+    _conn_raw      = -1;
 
     // Remove active decorator if present
     if (_decorator_id >= 0) {

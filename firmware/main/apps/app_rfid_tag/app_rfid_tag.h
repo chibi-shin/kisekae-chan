@@ -34,4 +34,5 @@ private:
     // Connection handles for signal disconnection on close
     int _conn_detected = -1;
     int _conn_removed  = -1;
+    int _conn_raw      = -1;  ///< onTagRawDetected (non-SCTagFormat tags)
 };

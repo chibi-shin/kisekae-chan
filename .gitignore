@@ -1,6 +1,10 @@
 .DS_Store
 .idea/
 
+# Secret keys (never commit)
+*.pem
+*.key
+
 # tag-writer (React Native / Expo)
 tag-writer/node_modules/
 tag-writer/.expo/

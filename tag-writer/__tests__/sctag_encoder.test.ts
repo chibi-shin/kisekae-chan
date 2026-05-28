@@ -71,11 +71,11 @@ describe("SCTagFormat v1 – header", () => {
     expect(r4.binary[6]).toBe(PixelFormat.Index4);
   });
 
-  test("default config: layer=0, lifetime=0xFFFF, preset=0, speed=128", () => {
+  test("default config: layer=0, lifetime=0x0000 (managed), preset=0, speed=128", () => {
     const r = encode({ width: 8, height: 8, rgba: solidRgba(8, 8, 0, 255, 255) });
     expect(r.binary[7]).toBe(0);    // layer
-    expect(r.binary[8]).toBe(0xFF); // duration high byte
-    expect(r.binary[9]).toBe(0xFF); // duration low byte (0xFFFF = forever)
+    expect(r.binary[8]).toBe(0x00); // duration high byte
+    expect(r.binary[9]).toBe(0x00); // duration low byte (0x0000 = managed, display while tag present)
     expect(r.binary[10]).toBe(AnimPreset.Static); // preset
     expect(r.binary[11]).toBe(128); // speed = 1.0×
   });
@@ -206,11 +206,12 @@ describe("SCTagFormat v1 – NTAG215 capacity", () => {
     expect(r.payloadBytes).toBeLessThanOrEqual(NTAG215_USER_BYTES);
   });
 
-  test("64×64 Index4 exceeds 504 bytes (too large for NTAG215)", () => {
-    // 64×64×4bpp = 2048 bytes pixels + 16 header + 48 palette = 2112 bytes
+  test("64×64 Index4 compression test", () => {
+    // 64×64×4bpp = 2048 bytes pixels + 16 header + 48 palette = 2112 bytes (uncompressed)
+    // With compression, it should fit within NTAG215
     const r = encode({ width: 64, height: 64, rgba: solidRgba(64, 64, 255, 255, 0), format: PixelFormat.Index4 });
-    expect(r.payloadBytes).toBe(2112);
-    expect(r.payloadBytes).toBeGreaterThan(NTAG215_USER_BYTES);
+    expect(r.payloadBytes).toBeLessThanOrEqual(NTAG215_USER_BYTES);
+    expect(r.payloadBytes).toBeLessThan(2112); // Compressed version is smaller
   });
 
   test("toNtag215Pages splits correctly", () => {

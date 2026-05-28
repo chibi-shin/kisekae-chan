@@ -173,6 +173,16 @@ public:
         WriteReg(0x03, 0b10000011);
         vTaskDelay(pdMS_TO_TICKS(10));
     }
+
+    void ResetST25R3916()
+    {
+        ESP_LOGI(TAG, "Reset ST25R3916");
+        // Try P0 bit 3 (0x08) - toggle LOW then HIGH
+        WriteReg(0x02, 0b00000011);  // P0: clear bit 3
+        vTaskDelay(pdMS_TO_TICKS(10));
+        WriteReg(0x02, 0b00001111);  // P0: set bit 3
+        vTaskDelay(pdMS_TO_TICKS(10));
+    }
 };
 
 class Ft6336 : public I2cDevice {
@@ -358,6 +368,8 @@ private:
         ESP_LOGI(TAG, "Init AW9523");
         aw9523_ = new Aw9523(i2c_bus_, 0x58);
         vTaskDelay(pdMS_TO_TICKS(50));
+        // Reset ST25R3916 NFC module via AW9523
+        aw9523_->ResetST25R3916();
     }
 
     void PollTouchpad()

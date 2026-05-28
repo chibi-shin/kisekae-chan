@@ -5,6 +5,8 @@
  */
 #include "tag_parser.h"
 #include <cstring>
+#include <vector>
+#include <zlib.h>
 
 namespace stackchan::rfid {
 
@@ -134,21 +136,50 @@ std::optional<ParsedTag> TagParser::parse(const uint8_t* data, size_t len)
         return std::nullopt;
     }
 
-    // 4. Format check
-    if (hdr.pixel_format > kFmt4bpp) return std::nullopt;
+    // 4. Format check and decompression
+    bool isCompressed = (hdr.pixel_format & kCompressionFlag) != 0;
+    uint8_t actualFormat = hdr.pixel_format & 0x7F;
+    if (actualFormat > kFmt4bpp) return std::nullopt;
+
+    std::vector<uint8_t> decompressed;
+    const uint8_t* actualPayload = payload;
+    size_t actualPayloadLen       = payloadLen;
+
+    if (isCompressed) {
+        const uint8_t* compressedData = payload + kHeaderSize;
+        size_t compressedLen           = payloadLen - kHeaderSize;
+        size_t maxDecompressed         = 3000;
+        decompressed.resize(maxDecompressed);
+
+        uLongf decompressedSize = maxDecompressed;
+        int zlibResult          = uncompress(decompressed.data(), &decompressedSize, compressedData, compressedLen);
+        if (zlibResult != Z_OK) return std::nullopt;
+
+        decompressed.resize(decompressedSize);
+        std::vector<uint8_t> tempPayload(kHeaderSize + decompressedSize);
+        std::memcpy(tempPayload.data(), payload, kHeaderSize);
+        std::memcpy(tempPayload.data() + kHeaderSize, decompressed.data(), decompressedSize);
+        tempPayload[6] = actualFormat;
+
+        decompressed = tempPayload;
+        actualPayload = decompressed.data();
+        actualPayloadLen = decompressed.size();
+    }
+
+    const auto& actualHdr = *reinterpret_cast<const TagHeader*>(actualPayload);
 
     // 5. Size check: ensure enough bytes for palette + pixel data
-    size_t palSize  = paletteSize(hdr.pixel_format);
-    size_t pxSize   = pixelDataSize(hdr.width, hdr.height, hdr.pixel_format);
+    size_t palSize  = paletteSize(actualFormat);
+    size_t pxSize   = pixelDataSize(actualHdr.width, actualHdr.height, actualFormat);
     size_t required = kHeaderSize + palSize + pxSize;
-    if (payloadLen < required) return std::nullopt;
+    if (actualPayloadLen < required) return std::nullopt;
 
     // 6. Build OverlayImage
     overlay::OverlayImage img;
-    img.width  = hdr.width;
-    img.height = hdr.height;
+    img.width  = actualHdr.width;
+    img.height = actualHdr.height;
 
-    switch (hdr.pixel_format) {
+    switch (actualFormat) {
         case kFmtMono:
             img.format = overlay::PixelFormat::Mono;
             break;
@@ -161,30 +192,27 @@ std::optional<ParsedTag> TagParser::parse(const uint8_t* data, size_t len)
     }
 
     // Palette: each entry is 3 bytes (R, G, B), index 0 = transparent
-    const uint8_t* palPtr = payload + kHeaderSize;
+    const uint8_t* palPtr = actualPayload + kHeaderSize;
     size_t numColors      = palSize / 3;
-    img.palette.resize(numColors + 1);  // entry 0 is transparent placeholder
+    img.palette.resize(numColors + 1);
 
-    if (hdr.pixel_format == kFmtMono) {
-        // No palette in stream – entry 0 is the opaque foreground (white by default)
+    if (actualFormat == kFmtMono) {
         img.palette[0] = {255, 255, 255, 255};
     } else {
-        // Entry 0 is transparent (a=0)
         img.palette[0] = {0, 0, 0, 0};
-        // Entries 1..numColors come from the stream
         for (size_t i = 0; i < numColors; ++i) {
             img.palette[i + 1] = {palPtr[i * 3], palPtr[i * 3 + 1], palPtr[i * 3 + 2], 255};
         }
     }
 
     // Pixel data
-    const uint8_t* pxPtr = payload + kHeaderSize + palSize;
+    const uint8_t* pxPtr = actualPayload + kHeaderSize + palSize;
     img.pixels.assign(pxPtr, pxPtr + pxSize);
 
     // 7. Build OverlayConfig
     overlay::OverlayConfig cfg;
 
-    uint16_t durationRaw = ((uint16_t)hdr.duration_hi << 8) | hdr.duration_lo;
+    uint16_t durationRaw = ((uint16_t)actualHdr.duration_hi << 8) | actualHdr.duration_lo;
     if (durationRaw == kDurationForever) {
         cfg.lifetimeMs = overlay::kLifetimeForever;
     } else if (durationRaw == kDurationPresent) {
@@ -193,18 +221,18 @@ std::optional<ParsedTag> TagParser::parse(const uint8_t* data, size_t len)
         cfg.lifetimeMs = (uint32_t)durationRaw;
     }
 
-    if (hdr.anim_preset <= 15) {
-        cfg.preset = static_cast<overlay::AnimPreset>(hdr.anim_preset);
+    if (actualHdr.anim_preset <= 15) {
+        cfg.preset = static_cast<overlay::AnimPreset>(actualHdr.anim_preset);
     } else {
         cfg.preset = overlay::AnimPreset::Static;
     }
 
-    cfg.speed     = hdr.anim_speed;
-    cfg.x         = hdr.x_offset;
-    cfg.y         = hdr.y_offset;
-    cfg.amplitude = hdr.amplitude;
-    cfg.scale     = hdr.scale;
-    cfg.layer     = (hdr.layer == 0) ? 0u : 1u;
+    cfg.speed     = actualHdr.anim_speed;
+    cfg.x         = actualHdr.x_offset;
+    cfg.y         = actualHdr.y_offset;
+    cfg.amplitude = actualHdr.amplitude;
+    cfg.scale     = actualHdr.scale;
+    cfg.layer     = (actualHdr.layer == 0) ? 0u : 1u;
 
     return ParsedTag{std::move(img), cfg};
 }

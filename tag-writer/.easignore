@@ -1,9 +1,6 @@
 # Dependencies are installed fresh on EAS build servers
 node_modules/
-
-# Build artifacts
-android/
-ios/
+**/node_modules/
 
 # Test files
 __tests__/

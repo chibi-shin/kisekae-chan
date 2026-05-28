@@ -29,6 +29,7 @@
 import {
   AnimPreset,
   Color,
+  COMPRESSION_FLAG,
   DEFAULT_CONFIG,
   DitherMode,
   EncodeInput,
@@ -41,6 +42,7 @@ import {
 } from "./types";
 import { applyDither } from "./dither";
 import { generatePalette } from "./quantize";
+import * as pako from "pako";
 
 // ─── constants ────────────────────────────────────────────────────────────────
 
@@ -189,12 +191,33 @@ export function encode(
   const packed = packPixels(indexed, fmt);
   bin.set(packed, HEADER_SIZE + palStream);
 
+  // — Compression (optional) —
+  let finalBin = bin;
+  let finalFormat = fmt;
+  const paletteAndPixels = bin.slice(HEADER_SIZE);
+
+  // Only compress if uncompressed data is large enough to benefit
+  const MIN_COMPRESS_SIZE = 200;
+  if (paletteAndPixels.length >= MIN_COMPRESS_SIZE) {
+    const compressed = pako.deflate(paletteAndPixels, { level: 9 });
+
+    // Use compression if it saves at least 10 bytes
+    if (compressed.length < paletteAndPixels.length - 10) {
+      const compressedBin = new Uint8Array(HEADER_SIZE + compressed.length);
+      compressedBin.set(bin.slice(0, HEADER_SIZE), 0);
+      compressedBin.set(compressed, HEADER_SIZE);
+      compressedBin[6] = fmt | COMPRESSION_FLAG;  // Mark as compressed
+      finalBin = compressedBin;
+      finalFormat = fmt | COMPRESSION_FLAG;
+    }
+  }
+
   return {
-    binary:       bin,
+    binary:       finalBin,
     palette,
     indexedPixels: indexed,
-    format:       fmt,
-    payloadBytes: total,
+    format:       finalFormat,
+    payloadBytes: finalBin.length,
   };
 }
 

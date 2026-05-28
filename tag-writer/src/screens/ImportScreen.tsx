@@ -25,6 +25,8 @@ import {
 } from "react-native";
 import * as ImagePicker from "expo-image-picker";
 import * as ImageManipulator from "expo-image-manipulator";
+import { Buffer } from "buffer";
+import { PNG } from "pngjs/browser";
 import { useTagStore, IMAGE_SIZES, ImageSize } from "../store/useTagStore";
 import { PixelPreview } from "../components/PixelPreview";
 import { PaletteEditor } from "../components/PaletteEditor";
@@ -33,8 +35,8 @@ import { PixelFormat } from "../encoder/types";
 // Maps pixel format to a display name
 const FORMAT_LABELS: Record<PixelFormat, string> = {
   [PixelFormat.Mono]:   "モノクロ (1bpp)",
-  [PixelFormat.Index2]: "4色 (2bpp)",
-  [PixelFormat.Index4]: "16色 (4bpp)",
+  [PixelFormat.Index2]: "3色 (2bpp)",
+  [PixelFormat.Index4]: "15色 (4bpp)",
 };
 
 const DITHER_LABELS = {
@@ -45,6 +47,16 @@ const DITHER_LABELS = {
   bayer8: "Bayer 8×8",
 } as const;
 
+// Scale options (128 = 1.0×)
+const SCALE_OPTIONS = [
+  { value: 128, label: "1倍" },
+  { value: 160, label: "1.25倍" },
+  { value: 192, label: "1.5倍" },
+  { value: 256, label: "2倍" },
+  { value: 320, label: "2.5倍" },
+  { value: 384, label: "3倍" },
+] as const;
+
 export function ImportScreen() {
   const {
     source, setSource,
@@ -52,6 +64,7 @@ export function ImportScreen() {
     format, setFormat,
     palette, setPaletteEntry,
     dither, setDither,
+    config, updateConfig,
     result, isEncoding, encodeError,
   } = useTagStore();
 
@@ -91,28 +104,10 @@ export function ImportScreen() {
     );
     if (!resized.base64) throw new Error("base64 が取得できませんでした");
 
-    // Decode PNG base64 → RGBA using fast-png
-    const { decode } = await import("fast-png");
-    const pngBuf = Uint8Array.from(atob(resized.base64), c => c.charCodeAt(0));
-    const decoded = decode(pngBuf.buffer as ArrayBuffer);
-
-    // Convert to RGBA if needed
-    let rgba: Uint8Array;
-    if (decoded.channels === 4) {
-      rgba = new Uint8Array(decoded.data as Uint8Array);
-    } else if (decoded.channels === 3) {
-      // RGB → RGBA
-      const src = decoded.data as Uint8Array;
-      rgba = new Uint8Array(decoded.width * decoded.height * 4);
-      for (let i = 0; i < decoded.width * decoded.height; i++) {
-        rgba[i * 4]     = src[i * 3];
-        rgba[i * 4 + 1] = src[i * 3 + 1];
-        rgba[i * 4 + 2] = src[i * 3 + 2];
-        rgba[i * 4 + 3] = 255;
-      }
-    } else {
-      throw new Error(`Unsupported PNG channel count: ${decoded.channels}`);
-    }
+    // Decode PNG base64 → RGBA using pngjs (CJS, Hermes compatible)
+    const pngData = Buffer.from(resized.base64, 'base64');
+    const decoded = PNG.sync.read(pngData); // always outputs RGBA
+    const rgba = new Uint8Array(decoded.data);
 
     setSource({ uri, width: decoded.width, height: decoded.height, rgba });
   }
@@ -173,6 +168,22 @@ export function ImportScreen() {
           >
             <Text style={[styles.chipText, dither === d && styles.chipTextActive]}>
               {DITHER_LABELS[d]}
+            </Text>
+          </TouchableOpacity>
+        ))}
+      </View>
+
+      {/* ── Scale ── */}
+      <Text style={styles.label}>表示倍率</Text>
+      <View style={styles.chipRow}>
+        {SCALE_OPTIONS.map(({ value, label }) => (
+          <TouchableOpacity
+            key={value}
+            style={[styles.chip, config.scale === value && styles.chipActive]}
+            onPress={() => updateConfig({ scale: value })}
+          >
+            <Text style={[styles.chipText, config.scale === value && styles.chipTextActive]}>
+              {label}
             </Text>
           </TouchableOpacity>
         ))}

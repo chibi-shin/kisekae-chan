@@ -9,6 +9,9 @@ export const enum PixelFormat {
   Index4 = 2,  // 4 bpp – index 0 = transparent, indices 1-15 = 15 colors
 }
 
+/** Compression flag: bit 7 of pixel_format (0x80 = compressed) */
+export const COMPRESSION_FLAG = 0x80;
+
 /** Max non-transparent palette entries per format */
 export const MAX_COLORS: Record<PixelFormat, number> = {
   [PixelFormat.Mono]:   1,
@@ -86,7 +89,7 @@ export const DEFAULT_CONFIG: OverlayConfig = {
   amplitude: 64,
   scale:     128,
   layer:     0,
-  lifetimeMs: LIFETIME_FOREVER,
+  lifetimeMs: LIFETIME_MANAGED,
 };
 
 /** Raw RGBA pixel source (width * height * 4 bytes, R G B A order) */
