@@ -47,16 +47,6 @@ const DITHER_LABELS = {
   bayer8: "Bayer 8×8",
 } as const;
 
-// Scale options (128 = 1.0×)
-const SCALE_OPTIONS = [
-  { value: 128, label: "1倍" },
-  { value: 160, label: "1.25倍" },
-  { value: 192, label: "1.5倍" },
-  { value: 256, label: "2倍" },
-  { value: 320, label: "2.5倍" },
-  { value: 384, label: "3倍" },
-] as const;
-
 export function ImportScreen() {
   const {
     source, setSource,
@@ -64,7 +54,6 @@ export function ImportScreen() {
     format, setFormat,
     palette, setPaletteEntry,
     dither, setDither,
-    config, updateConfig,
     result, isEncoding, encodeError,
   } = useTagStore();
 
@@ -168,22 +157,6 @@ export function ImportScreen() {
           >
             <Text style={[styles.chipText, dither === d && styles.chipTextActive]}>
               {DITHER_LABELS[d]}
-            </Text>
-          </TouchableOpacity>
-        ))}
-      </View>
-
-      {/* ── Scale ── */}
-      <Text style={styles.label}>表示倍率</Text>
-      <View style={styles.chipRow}>
-        {SCALE_OPTIONS.map(({ value, label }) => (
-          <TouchableOpacity
-            key={value}
-            style={[styles.chip, config.scale === value && styles.chipActive]}
-            onPress={() => updateConfig({ scale: value })}
-          >
-            <Text style={[styles.chipText, config.scale === value && styles.chipTextActive]}>
-              {label}
             </Text>
           </TouchableOpacity>
         ))}
