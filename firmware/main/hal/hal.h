@@ -15,6 +15,7 @@
 #include <array>
 #include <lvgl_image.h>
 #include <string_view>
+#include <stackchan/rfid/tag_parser.h>
 
 /**
  * @brief
@@ -299,6 +300,12 @@ public:
     std::string startMicTest(std::function<void(MicTestStatus)> onStatusUpdate);
     void getMicWaveformFrame(std::vector<int16_t>& data);
     void clearupMicTest();
+
+    /* ---------------------------------- RFID ---------------------------------- */
+    uitk::Signal<const stackchan::rfid::ParsedTag&> onRfidTagDetected;
+    uitk::Signal<> onRfidTagRemoved;
+    uitk::Signal<> onRfidTagRaw;
+    void startRfidService();
 
 private:
     bool _xiaozhi_start_requested = false;

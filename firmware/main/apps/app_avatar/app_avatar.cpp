@@ -11,7 +11,6 @@
 #include <assets/assets.h>
 #include <smooth_lvgl.hpp>
 #include <stackchan/stackchan.h>
-#include <stackchan/rfid/rfid_manager.h>
 #include <stackchan/overlay/overlay_display_decorator.h>
 #include <apps/common/common.h>
 #include <string_view>
@@ -73,11 +72,8 @@ void AppAvatar::onOpen()
         loading_page = std::make_unique<view::LoadingPage>(0xFF6699, 0x431525);
     }
 
-    // Init RFID now – I2C bus is quiet before audio codec starts
-    {
-        using namespace stackchan::rfid;
-        GetRfidManager().init();
-    }
+    // Start RFID service during loading page
+    GetHAL().startRfidService();
 
     // Start avatar service
     GetHAL().startWebSocketAvatarService([&](std::string_view msg) {
@@ -100,19 +96,25 @@ void AppAvatar::onOpen()
     /* ----------------------------- RFID tag overlay --------------------------- */
     using namespace stackchan::rfid;
     using namespace stackchan::overlay;
-    _rfid_conn_detected = GetRfidManager().onTagDetected.connect([this](const ParsedTag& pt) {
+    GetHAL().onRfidTagDetected.connect([this](const ParsedTag& pt) {
         LvglLockGuard lock;
         if (_rfid_decorator_id >= 0) {
             GetStackChan().avatar().removeDecorator(_rfid_decorator_id);
             _rfid_decorator_id = -1;
         }
-        auto dec           = std::make_unique<OverlayDisplayDecorator>(lv_screen_active(), pt.image, pt.config);
+        std::unique_ptr<OverlayDisplayDecorator> dec;
+        if (!pt.frames.empty()) {
+            dec = std::make_unique<OverlayDisplayDecorator>(lv_screen_active(), pt.frames, pt.config, true);
+        } else {
+            dec = std::make_unique<OverlayDisplayDecorator>(lv_screen_active(), pt.image, pt.config, true);
+        }
         _rfid_decorator_id = GetStackChan().avatar().addDecorator(std::move(dec));
     });
-    _rfid_conn_removed  = GetRfidManager().onTagRemoved.connect([this]() { _rfid_decorator_id = -1; });
-    _rfid_conn_raw      = GetRfidManager().onTagRawDetected.connect([]() {
+    GetHAL().onRfidTagRemoved.connect([this]() { _rfid_decorator_id = -1; });
+    GetHAL().onRfidTagRaw.connect([]() {
         view::pop_a_toast("NFC \u30bf\u30b0\u691c\u51fa (\u672a\u5bfe\u5fdc\u5f62\u5f0f)", view::ToastType::Info, 2000);
     });
+
     GetHAL().onBleAvatarData.connect([&](const char* data) {
         std::lock_guard<std::mutex> lock(_mutex);
         if (_ble_avatar_data.update_flag) {
@@ -288,14 +290,6 @@ void AppAvatar::onClose()
 {
     mclog::tagInfo(getAppInfo().name, "on close");
 
-    // Disconnect RFID signals before LVGL teardown
-    using namespace stackchan::rfid;
-    GetRfidManager().onTagDetected.disconnect(_rfid_conn_detected);
-    GetRfidManager().onTagRemoved.disconnect(_rfid_conn_removed);
-    GetRfidManager().onTagRawDetected.disconnect(_rfid_conn_raw);
-    _rfid_conn_detected = _rfid_conn_removed = _rfid_conn_raw = -1;
-    _rfid_decorator_id                                        = -1;  // destroyed by resetAvatar() below
-
     {
         LvglLockGuard lock;
 
@@ -311,6 +305,10 @@ void AppAvatar::onClose()
         GetHAL().onWsCallEnd.clear();
         GetHAL().onWsTextMessage.clear();
         GetHAL().onWsDanceData.clear();
+
+        GetHAL().onRfidTagDetected.clear();
+        GetHAL().onRfidTagRemoved.clear();
+        GetHAL().onRfidTagRaw.clear();
 
         view::destroy_home_indicator();
         view::destroy_status_bar();

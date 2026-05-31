@@ -4,6 +4,7 @@
  * SPDX-License-Identifier: MIT
  */
 #include "tag_parser.h"
+#include <stackchan/vector/vector_renderer.h>
 #include <cstring>
 #include <vector>
 #include <zlib.h>
@@ -125,9 +126,18 @@ std::optional<ParsedTag> TagParser::parse(const uint8_t* data, size_t len)
     // 1. Minimum size check
     if (!payload || payloadLen < kHeaderSize) return std::nullopt;
 
-    // 2. Magic check
+    // 2. Magic check – dispatch to the appropriate sub-parser
     const auto& hdr = *reinterpret_cast<const TagHeader*>(payload);
-    if (hdr.magic[0] != kMagic0 || hdr.magic[1] != kMagic1 || hdr.magic[2] != kMagic2 || hdr.magic[3] != kMagic3) {
+    if (hdr.magic[0] != kMagic0 || hdr.magic[1] != kMagic1 || hdr.magic[2] != kMagic2) {
+        return std::nullopt;
+    }
+
+    if (hdr.magic[3] == kMagic3_V2) {
+        // SCT2: vector bytecode – rendered entirely in software
+        return parseVector(payload, payloadLen);
+    }
+
+    if (hdr.magic[3] != kMagic3) {
         return std::nullopt;
     }
 
@@ -234,7 +244,59 @@ std::optional<ParsedTag> TagParser::parse(const uint8_t* data, size_t len)
     cfg.scale     = actualHdr.scale;
     cfg.layer     = (actualHdr.layer == 0) ? 0u : 1u;
 
-    return ParsedTag{std::move(img), cfg};
+    ParsedTag result;
+    result.image  = std::move(img);
+    result.config = cfg;
+    return result;
+}
+
+// ---------------------------------------------------------------------------
+// SCT2 vector parser
+// ---------------------------------------------------------------------------
+
+std::optional<ParsedTag> TagParser::parseVector(const uint8_t* payload, size_t payloadLen)
+{
+    if (payloadLen < kHeaderSize) return std::nullopt;
+
+    const auto& hdr = *reinterpret_cast<const TagHeader*>(payload);
+
+    // Dimension check (0 is accepted – VectorRenderer defaults to 64×64)
+    if (hdr.width > 64 || hdr.height > 64) return std::nullopt;
+
+    // Build OverlayConfig from the 16-byte header (same fields as SCT1)
+    overlay::OverlayConfig cfg;
+    uint16_t durationRaw = ((uint16_t)hdr.duration_hi << 8) | hdr.duration_lo;
+    if (durationRaw == kDurationForever) {
+        cfg.lifetimeMs = overlay::kLifetimeForever;
+    } else if (durationRaw == kDurationPresent) {
+        cfg.lifetimeMs = overlay::kLifetimeManaged;
+    } else {
+        cfg.lifetimeMs = static_cast<uint32_t>(durationRaw);
+    }
+
+    cfg.preset    = (hdr.anim_preset <= 15)
+                        ? static_cast<overlay::AnimPreset>(hdr.anim_preset)
+                        : overlay::AnimPreset::Static;
+    cfg.speed     = hdr.anim_speed;
+    cfg.x         = hdr.x_offset;
+    cfg.y         = hdr.y_offset;
+    cfg.amplitude = hdr.amplitude;
+    cfg.scale     = hdr.scale;
+    cfg.layer     = (hdr.layer == 0) ? 0u : 1u;
+
+    // Execute bytecode
+    const uint8_t* bytecode = payload + kHeaderSize;
+    size_t bytecodeLen      = payloadLen - kHeaderSize;
+
+    vector::VectorRenderer renderer;
+    auto frames = renderer.render(bytecode, bytecodeLen, hdr.width, hdr.height);
+
+    if (frames.empty()) return std::nullopt;
+
+    ParsedTag result;
+    result.config = cfg;
+    result.frames = std::move(frames);
+    return result;
 }
 
 }  // namespace stackchan::rfid

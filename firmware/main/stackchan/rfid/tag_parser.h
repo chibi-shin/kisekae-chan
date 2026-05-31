@@ -10,15 +10,20 @@
 #include <cstdint>
 #include <cstddef>
 #include <optional>
+#include <vector>
 
 namespace stackchan::rfid {
 
 /**
  * @brief Result of a successful tag parse.
+ *
+ * SCT1 (raster): `image` and `config` are populated; `frames` is empty.
+ * SCT2 (vector): `frames` and `config` are populated; `image` is empty.
  */
 struct ParsedTag {
-    overlay::OverlayImage image;    ///< Decoded palette-indexed bitmap
-    overlay::OverlayConfig config;  ///< Display and animation settings
+    overlay::OverlayImage  image;   ///< SCT1: palette-indexed bitmap
+    overlay::OverlayConfig config;  ///< Animation / display settings (both formats)
+    std::vector<overlay::RenderedFrame> frames;  ///< SCT2: pre-rendered ARGB8888 frames
 };
 
 /**
@@ -43,6 +48,9 @@ private:
 
     /// Number of pixel data bytes for a given width, height, and pixel format
     static size_t pixelDataSize(uint8_t w, uint8_t h, uint8_t pixelFormat);
+
+    /// Parse an SCT2 vector payload (magic[3]=='2') and render to frames
+    static std::optional<ParsedTag> parseVector(const uint8_t* payload, size_t payloadLen);
 };
 
 }  // namespace stackchan::rfid

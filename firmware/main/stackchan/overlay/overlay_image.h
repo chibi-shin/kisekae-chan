@@ -69,6 +69,22 @@ struct OverlayImage {
 };
 
 // ---------------------------------------------------------------------------
+// Pre-rendered frame (output of VectorRenderer)
+// ---------------------------------------------------------------------------
+
+/**
+ * @brief One pre-rendered ARGB8888 frame produced by the SCT2 vector renderer.
+ *
+ * The argb_buf layout matches LVGL's LV_COLOR_FORMAT_ARGB8888 (bytes: B,G,R,A).
+ */
+struct RenderedFrame {
+    uint16_t width       = 0;
+    uint16_t height      = 0;
+    uint32_t duration_ms = 0;  ///< Display time in ms; 0 = controller-managed
+    std::vector<uint8_t> argb_buf;  ///< BGRA bytes, width×height×4 bytes
+};
+
+// ---------------------------------------------------------------------------
 // Inline implementations
 // ---------------------------------------------------------------------------
 

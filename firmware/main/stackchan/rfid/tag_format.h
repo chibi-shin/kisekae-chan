@@ -14,10 +14,11 @@ namespace stackchan::rfid {
 // ---------------------------------------------------------------------------
 
 /// First 4 bytes of every valid SCTagFormat v1 payload
-constexpr uint8_t kMagic0 = 'S';
-constexpr uint8_t kMagic1 = 'C';
-constexpr uint8_t kMagic2 = 'T';
-constexpr uint8_t kMagic3 = '1';
+constexpr uint8_t kMagic0    = 'S';
+constexpr uint8_t kMagic1    = 'C';
+constexpr uint8_t kMagic2    = 'T';
+constexpr uint8_t kMagic3    = '1';  ///< SCT1: raster (palette-indexed bitmap)
+constexpr uint8_t kMagic3_V2 = '2';  ///< SCT2: vector bytecode program
 
 // ---------------------------------------------------------------------------
 // Pixel format constants (header byte 6)

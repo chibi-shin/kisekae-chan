@@ -5,6 +5,7 @@
  */
 #include "overlay_display_decorator.h"
 #include <hal/hal.h>
+#include <mooncake_log.h>
 #include <cmath>
 #include <algorithm>
 
@@ -28,11 +29,21 @@ static constexpr int kShakeRange       = 4;     // base shake pixel range
 // ---------------------------------------------------------------------------
 
 OverlayDisplayDecorator::OverlayDisplayDecorator(lv_obj_t* parent, const OverlayImage& image,
-                                                 const OverlayConfig& config)
-    : _image(image), _config(config)
+                                                 const OverlayConfig& config, bool debug_fullscreen)
+    : _image(image), _config(config), _debug_fullscreen(debug_fullscreen)
 {
     buildArgbBuffer();
     createWidget(parent);
+}
+
+OverlayDisplayDecorator::OverlayDisplayDecorator(lv_obj_t* parent, std::vector<RenderedFrame> frames,
+                                                 const OverlayConfig& config, bool debug_fullscreen)
+    : _config(config), _frames(std::move(frames)), _is_multiframe(true), _debug_fullscreen(debug_fullscreen)
+{
+    if (!_frames.empty()) {
+        buildFrameDescriptors();
+        createVectorWidget(parent);
+    }
 }
 
 OverlayDisplayDecorator::~OverlayDisplayDecorator()
@@ -80,15 +91,73 @@ void OverlayDisplayDecorator::createWidget(lv_obj_t* parent)
 {
     _widget = std::make_unique<Image>(parent);
     _widget->setSrc(&_img_dsc);
-    _widget->setAlign(LV_ALIGN_CENTER);
-    _widget->setPos(_config.x, _config.y);
 
-    // Set pivot to image center for rotation/scale
-    _widget->setTransformPivot(_image.width / 2, _image.height / 2);
+    if (_debug_fullscreen) {
+        // Debug: stretch to fill the parent (screen) exactly.
+        // Give the object the full screen size and let LVGL stretch the source into it.
+        // This sizes the object's box to 320x240 (avoiding the transform-clip issue that
+        // limited lv_image_set_scale_x/y to the top-left quarter).
+        int32_t screen_w = lv_obj_get_width(parent);
+        int32_t screen_h = lv_obj_get_height(parent);
+        mclog::tagInfo("ODD", "[SCT1 fullscreen] img={}x{}  screen={}x{}", (int)_image.width, (int)_image.height,
+                       (int)screen_w, (int)screen_h);
+        _widget->setAlign(LV_ALIGN_TOP_LEFT);
+        _widget->setPos(0, 0);
+        _widget->setSize(screen_w, screen_h);
+        lv_image_set_inner_align(_widget->get(), LV_IMAGE_ALIGN_STRETCH);
+    } else {
+        _widget->setAlign(LV_ALIGN_CENTER);
+        _widget->setPos(_config.x, _config.y);
+        _widget->setTransformPivot(_image.width / 2, _image.height / 2);
+        uint32_t baseScale = toLvglScale(_config.scale);
+        lv_image_set_scale(_widget->get(), baseScale);
+    }
+}
 
-    // Apply base scale
-    uint32_t baseScale = toLvglScale(_config.scale);
-    lv_image_set_scale(_widget->get(), baseScale);
+// ---------------------------------------------------------------------------
+// SCT2 vector frame setup
+// ---------------------------------------------------------------------------
+
+void OverlayDisplayDecorator::buildFrameDescriptors()
+{
+    _frame_dscs.resize(_frames.size());
+    for (size_t i = 0; i < _frames.size(); ++i) {
+        const auto& f       = _frames[i];
+        auto& d             = _frame_dscs[i];
+        d.header.magic      = LV_IMAGE_HEADER_MAGIC;
+        d.header.cf         = LV_COLOR_FORMAT_ARGB8888;
+        d.header.flags      = 0;
+        d.header.w          = f.width;
+        d.header.h          = f.height;
+        d.header.stride     = static_cast<uint32_t>(f.width) * 4;
+        d.header.reserved_2 = 0;
+        d.data_size         = static_cast<uint32_t>(f.width) * f.height * 4;
+        d.data              = f.argb_buf.data();
+        d.reserved          = nullptr;
+    }
+}
+
+void OverlayDisplayDecorator::createVectorWidget(lv_obj_t* parent)
+{
+    if (_frame_dscs.empty()) return;
+    _widget = std::make_unique<Image>(parent);
+    _widget->setSrc(&_frame_dscs[0]);
+
+    if (_debug_fullscreen) {
+        int32_t screen_w = lv_obj_get_width(parent);
+        int32_t screen_h = lv_obj_get_height(parent);
+        mclog::tagInfo("ODD", "[SCT2 fullscreen] frame={}x{}  screen={}x{}", (int)_frames[0].width,
+                       (int)_frames[0].height, (int)screen_w, (int)screen_h);
+        _widget->setAlign(LV_ALIGN_TOP_LEFT);
+        _widget->setPos(0, 0);
+        _widget->setSize(screen_w, screen_h);
+        lv_image_set_inner_align(_widget->get(), LV_IMAGE_ALIGN_STRETCH);
+    } else {
+        _widget->setAlign(LV_ALIGN_CENTER);
+        _widget->setPos(_config.x, _config.y);
+        _widget->setTransformPivot(_frames[0].width / 2, _frames[0].height / 2);
+        lv_image_set_scale(_widget->get(), toLvglScale(_config.scale));
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -101,8 +170,9 @@ void OverlayDisplayDecorator::_update()
 
     // Initialization: record start time on first call
     if (!_started) {
-        _started  = true;
-        _start_ms = now;
+        _started        = true;
+        _start_ms       = now;
+        _frame_start_ms = now;
     }
 
     // External removal request
@@ -121,6 +191,16 @@ void OverlayDisplayDecorator::_update()
         }
     }
 
+    // SCT2: advance frame when the current frame's duration has elapsed
+    if (_is_multiframe && _frames.size() > 1) {
+        uint32_t frameDur = _frames[_cur_frame].duration_ms;
+        if (frameDur > 0 && (now - _frame_start_ms) >= frameDur) {
+            _cur_frame      = (_cur_frame + 1) % _frames.size();
+            _frame_start_ms = now;
+            _widget->setSrc(&_frame_dscs[_cur_frame]);
+        }
+    }
+
     applyAnimation(elapsed);
 }
 
@@ -130,6 +210,9 @@ void OverlayDisplayDecorator::_update()
 
 void OverlayDisplayDecorator::applyAnimation(uint32_t elapsedMs)
 {
+    // Debug fullscreen mode: skip all animation – do not overwrite the scale we set.
+    if (_debug_fullscreen) return;
+
     const float t    = (float)elapsedMs / 1000.0f;
     const float freq = (_config.speed / 128.0f) * 0.5f;  // Hz (0–1 Hz)
     const float amp  = (float)_config.amplitude;

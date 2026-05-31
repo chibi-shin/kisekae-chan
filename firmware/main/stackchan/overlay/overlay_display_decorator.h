@@ -33,11 +33,22 @@ namespace stackchan::overlay {
 class OverlayDisplayDecorator : public avatar::Decorator {
 public:
     /**
-     * @param parent  LVGL parent object (typically lv_screen_active())
-     * @param image   Palette-indexed bitmap to render
-     * @param config  Display position, animation, and lifetime settings
+     * @param parent          LVGL parent object (typically lv_screen_active())
+     * @param image           Palette-indexed bitmap to render (SCT1)
+     * @param config          Display position, animation, and lifetime settings
+     * @param debug_fullscreen When true, stretches the image to fill 320x240 (debug only)
      */
-    OverlayDisplayDecorator(lv_obj_t* parent, const OverlayImage& image, const OverlayConfig& config);
+    OverlayDisplayDecorator(lv_obj_t* parent, const OverlayImage& image, const OverlayConfig& config,
+                            bool debug_fullscreen = false);
+
+    /**
+     * @param parent          LVGL parent object (typically lv_screen_active())
+     * @param frames          Pre-rendered ARGB8888 frames from the SCT2 vector renderer
+     * @param config          Display position, animation, and lifetime settings
+     * @param debug_fullscreen When true, stretches the first frame to fill 320x240 (debug only)
+     */
+    OverlayDisplayDecorator(lv_obj_t* parent, std::vector<RenderedFrame> frames, const OverlayConfig& config,
+                            bool debug_fullscreen = false);
     ~OverlayDisplayDecorator();
 
     /**
@@ -56,31 +67,40 @@ public:
     }
 
 private:
-    // Build ARGB8888 pixel buffer from the indexed image (called once in constructor)
+    // SCT1 raster path
     void buildArgbBuffer();
-
-    // Create the LVGL image widget (called once in constructor, inside LVGL lock)
     void createWidget(lv_obj_t* parent);
 
-    // Update position/scale/opacity based on the current animation preset and elapsed time
-    void applyAnimation(uint32_t elapsedMs);
+    // SCT2 vector path
+    void buildFrameDescriptors();
+    void createVectorWidget(lv_obj_t* parent);
 
-    // Convert OverlayConfig::scale (128=1.0x) → LVGL scale (256=1.0x)
+    // Shared
+    void applyAnimation(uint32_t elapsedMs);
     static uint32_t toLvglScale(uint8_t configScale);
 
     OverlayImage _image;
     OverlayConfig _config;
 
-    // ARGB8888 buffer pointed to by _img_dsc (must outlive the LVGL widget)
+    // SCT1: single ARGB8888 buffer
     std::vector<uint8_t> _argb_buf;
     lv_image_dsc_t _img_dsc = {};
+
+    // SCT2: pre-rendered multi-frame support
+    std::vector<RenderedFrame> _frames;       ///< Moved-in from VectorRenderer output
+    std::vector<lv_image_dsc_t> _frame_dscs;  ///< LVGL descriptors (one per frame)
+    size_t _cur_frame        = 0;
+    uint32_t _frame_start_ms = 0;
+    bool _is_multiframe      = false;
 
     std::unique_ptr<uitk::lvgl_cpp::Image> _widget;
 
     uint32_t _start_ms     = 0;
     bool _started          = false;
     bool _remove_requested = false;
-    bool _slide_settled    = false;  ///< True once a SlideIn animation finishes
-};
+    bool _slide_settled    = false;
+    bool _debug_fullscreen = false;
+
+};  // class OverlayDisplayDecorator
 
 }  // namespace stackchan::overlay
