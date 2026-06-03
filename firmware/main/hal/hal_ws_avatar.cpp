@@ -97,6 +97,13 @@ public:
 
     void connect()
     {
+        // NTP sync guard: time(nullptr) < 1e9 means clock not yet set
+        if (time(nullptr) < 1000000000LL) {
+            ESP_LOGW(_tag.c_str(), "NTP not synced yet, deferring WS connect");
+            _last_reconnect_attempt = GetHAL().millis();
+            return;
+        }
+
         auto token = secret_logic::generate_auth_token();
 
         // 销毁旧实例，确保状态复位

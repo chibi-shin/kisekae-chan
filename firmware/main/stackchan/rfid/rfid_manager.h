@@ -85,6 +85,7 @@ private:
     i2c_master_dev_handle_t _i2c_dev = nullptr;
     bool _initialized                = false;
     volatile bool _tag_present       = false;
+    int _absent_count                = 0;  // consecutive WUPA misses while a tag is present
 };
 
 RfidManager& GetRfidManager();

@@ -14,6 +14,15 @@ namespace stackchan::rfid {
 
 static const std::string_view _tag = "RFID";
 
+// Verbose per-operation tracing (WUPA / anti-collision / SELECT / FIFO byte counts).
+// Off by default so the polling task stays quiet except for tag detect/remove/parse-fail
+// transitions. Flip to true only when debugging the NFC front-end.
+static constexpr bool kRfidVerbose = false;
+#define RF_VINFO(...) \
+    do { if (kRfidVerbose) mclog::tagInfo(_tag, __VA_ARGS__); } while (0)
+#define RF_VWARN(...) \
+    do { if (kRfidVerbose) mclog::tagWarn(_tag, __VA_ARGS__); } while (0)
+
 // ---------------------------------------------------------------------------
 // ST25R3916 I2C address (StackChan built-in body module, internal bus)
 // ---------------------------------------------------------------------------
@@ -117,6 +126,12 @@ static constexpr uint8_t kNRT_Lo = 0x47;
 
 static constexpr uint32_t kPollIntervalMs       = 200;
 static constexpr uint32_t kTagRemovedIntervalMs = 150;
+
+// Presence detection is intermittently flaky: a single WUPA poll can miss a tag that is
+// still on the reader. Require this many consecutive misses before declaring the tag
+// removed, so we don't oscillate remove→re-detect→full-reread (which floods the shared
+// I2C bus and can starve the touch/PMIC reads into an ESP_ERROR_CHECK abort).
+static constexpr int kAbsentThreshold = 3;
 
 // ---------------------------------------------------------------------------
 // Singleton
@@ -436,36 +451,44 @@ void RfidManager::pollingTask(void* arg)
     while (1) {
         if (!self->_tag_present) {
             if (self->wupa()) {
-                mclog::tagInfo(_tag, "WUPA ok, attempting to activate card");
+                RF_VINFO("WUPA ok, attempting to activate card");
                 if (self->activateCard()) {
-                    mclog::tagInfo(_tag, "Card activated, reading NTAG215");
+                    RF_VINFO("Card activated, reading NTAG215");
                     std::vector<uint8_t> rawData;
                     if (self->readNtag215(rawData)) {
-                        mclog::tagInfo(_tag, "Read {} bytes from tag", rawData.size());
+                        RF_VINFO("Read {} bytes from tag", rawData.size());
                         auto result = TagParser::parse(rawData.data(), rawData.size());
                         if (result.has_value()) {
                             mclog::tagInfo(_tag, "Tag detected – emitting onTagDetected");
-                            self->_tag_present = true;
+                            self->_tag_present  = true;
+                            self->_absent_count = 0;
                             self->onTagDetected.emit(*result);
                         } else {
-                            mclog::tagWarn(_tag, "Tag parse failed – emitting onTagRawDetected");
-                            self->_tag_present = true;
+                            mclog::tagInfo(_tag, "Tag parse failed – emitting onTagRawDetected");
+                            self->_tag_present  = true;
+                            self->_absent_count = 0;
                             self->onTagRawDetected.emit();
                         }
                     } else {
-                        mclog::tagWarn(_tag, "readNtag215 failed");
+                        RF_VWARN("readNtag215 failed");
                     }
                 } else {
-                    mclog::tagWarn(_tag, "activateCard failed");
+                    RF_VWARN("activateCard failed");
                 }
                 self->haltCard();
             }
             vTaskDelay(pdMS_TO_TICKS(kPollIntervalMs));
         } else {
-            // Card present – poll with WUPA until it leaves the field
-            if (!self->wupa()) {
+            // Card present – lightweight WUPA presence poll. Debounce removal: a single
+            // missed poll does not mean the tag left, so only emit onTagRemoved after
+            // kAbsentThreshold consecutive misses. This avoids re-reading the whole tag
+            // on every flaky poll.
+            if (self->wupa()) {
+                self->_absent_count = 0;
+            } else if (++self->_absent_count >= kAbsentThreshold) {
                 mclog::tagInfo(_tag, "Tag removed – emitting onTagRemoved");
-                self->_tag_present = false;
+                self->_tag_present  = false;
+                self->_absent_count = 0;
                 self->onTagRemoved.emit();
             }
             vTaskDelay(pdMS_TO_TICKS(kTagRemovedIntervalMs));
@@ -490,7 +513,7 @@ bool RfidManager::wupa()
     directCmd(CMD_TX_WUPA);
 
     auto irq = pollInterrupts(IRQ_RXE | IRQ_RXS | IRQ_COL, 12);
-    mclog::tagInfo(_tag, "wupa: initial IRQ=0x{:08X}", irq);
+    RF_VINFO("wupa: initial IRQ=0x{:08X}", irq);
 
     // If start-of-receive arrived but end-of-receive hasn't yet, wait briefly
     if (!(irq & IRQ_RXE) && (irq & IRQ_RXS)) {
@@ -501,11 +524,11 @@ bool RfidManager::wupa()
             readReg(REG_FIFO_STATUS1, s1);
         } while (s1 < 2 && xTaskGetTickCount() < deadline);
         irq |= (s1 >= 2) ? IRQ_RXE : 0u;
-        mclog::tagInfo(_tag, "wupa: after RXS wait, IRQ=0x{:08X}", irq);
+        RF_VINFO("wupa: after RXS wait, IRQ=0x{:08X}", irq);
     }
 
     if (!(irq & IRQ_RXE)) {
-        mclog::tagWarn(_tag, "wupa: no IRQ_RXE detected");
+        RF_VWARN("wupa: no IRQ_RXE detected");
         // Restore standard settings before returning
         writeReg(REG_ISO14443A_SET, 0x00);
         modifyReg(REG_AUX_DEF, 0x00, AUX_NO_CRC_RX);
@@ -528,13 +551,13 @@ bool RfidManager::anticollLevel(uint8_t uid[5], uint8_t selCode)
     // Set anti-collision frame format
     esp_err_t err1 = writeReg(REG_ISO14443A_SET, ISO_ANTCL);
     if (err1 != ESP_OK) {
-        mclog::tagWarn(_tag, "anticollLevel(0x{:02X}): writeReg ISO14443A_SET failed ({})", selCode, err1);
+        RF_VWARN("anticollLevel(0x{:02X}): writeReg ISO14443A_SET failed ({})", selCode, err1);
     }
 
     // CLEAR no_crc_rx for anti-collision response (has BCC checksum that must be verified)
     esp_err_t err2 = modifyReg(REG_AUX_DEF, 0x00, AUX_NO_CRC_RX);
     if (err2 != ESP_OK) {
-        mclog::tagWarn(_tag, "anticollLevel(0x{:02X}): modifyReg AUX_DEF failed ({})", selCode, err2);
+        RF_VWARN("anticollLevel(0x{:02X}): modifyReg AUX_DEF failed ({})", selCode, err2);
     }
 
     // Use the same no-response timer as configured for normal operation
@@ -549,7 +572,7 @@ bool RfidManager::anticollLevel(uint8_t uid[5], uint8_t selCode)
     const uint8_t frame[2] = {selCode, 0x20};  // SELn, NVB=2 bytes 0 bits
     esp_err_t err3         = writeFifo(frame, 2);
     if (err3 != ESP_OK) {
-        mclog::tagWarn(_tag, "anticollLevel(0x{:02X}): writeFifo failed ({})", selCode, err3);
+        RF_VWARN("anticollLevel(0x{:02X}): writeFifo failed ({})", selCode, err3);
     }
 
     vTaskDelay(pdMS_TO_TICKS(1));
@@ -562,22 +585,22 @@ bool RfidManager::anticollLevel(uint8_t uid[5], uint8_t selCode)
 
     esp_err_t err4 = directCmd(CMD_TX_WITHOUT_CRC);
     if (err4 != ESP_OK) {
-        mclog::tagWarn(_tag, "anticollLevel(0x{:02X}): directCmd(TX_WITHOUT_CRC) failed ({})", selCode, err4);
+        RF_VWARN("anticollLevel(0x{:02X}): directCmd(TX_WITHOUT_CRC) failed ({})", selCode, err4);
     }
 
     auto irq = pollInterrupts(IRQ_RXE | IRQ_COL, 25);
-    mclog::tagInfo(_tag, "anticollLevel(0x{:02X}): IRQ=0x{:08X}", selCode, irq);
+    RF_VINFO("anticollLevel(0x{:02X}): IRQ=0x{:08X}", selCode, irq);
     if (!(irq & IRQ_RXE) && !(irq & IRQ_COL)) {
-        mclog::tagWarn(_tag, "anticollLevel(0x{:02X}): no IRQ_RXE or IRQ_COL", selCode);
+        RF_VWARN("anticollLevel(0x{:02X}): no IRQ_RXE or IRQ_COL", selCode);
         return false;
     }
 
     size_t actual  = 0;
     esp_err_t err5 = readFifo(uid, 5, actual);
     bool ok        = (err5 == ESP_OK) && (actual >= 5);
-    mclog::tagInfo(_tag, "anticollLevel(0x{:02X}): readFifo returned {} bytes (err={})", selCode, actual, err5);
+    RF_VINFO("anticollLevel(0x{:02X}): readFifo returned {} bytes (err={})", selCode, actual, err5);
     if (!ok) {
-        mclog::tagWarn(_tag, "anticollLevel(0x{:02X}): readFifo failed", selCode);
+        RF_VWARN("anticollLevel(0x{:02X}): readFifo failed", selCode);
     }
 
     // Don't restore registers here – selectLevel() will set them up before transmission
@@ -596,7 +619,7 @@ bool RfidManager::selectLevel(const uint8_t uid[5], uint8_t selCode, uint8_t& sa
     uint8_t frame[7] = {selCode, 0x70, uid[0], uid[1], uid[2], uid[3], uid[4]};
     esp_err_t err1   = writeFifo(frame, 7);
     if (err1 != ESP_OK) {
-        mclog::tagWarn(_tag, "selectLevel(0x{:02X}): writeFifo failed ({})", selCode, err1);
+        RF_VWARN("selectLevel(0x{:02X}): writeFifo failed ({})", selCode, err1);
     }
 
     vTaskDelay(pdMS_TO_TICKS(1));  // Short delay after writeFifo
@@ -610,18 +633,18 @@ bool RfidManager::selectLevel(const uint8_t uid[5], uint8_t selCode, uint8_t& sa
     directCmd(CMD_TX_WITH_CRC);  // chip appends 2 CRC bytes automatically
 
     auto irq = pollInterrupts(IRQ_RXE, 25);  // Increased from 12 to 25ms
-    mclog::tagInfo(_tag, "selectLevel(0x{:02X}): IRQ=0x{:08X}", selCode, irq);
+    RF_VINFO("selectLevel(0x{:02X}): IRQ=0x{:08X}", selCode, irq);
     if (!(irq & IRQ_RXE)) {
-        mclog::tagWarn(_tag, "selectLevel(0x{:02X}): no IRQ_RXE", selCode);
+        RF_VWARN("selectLevel(0x{:02X}): no IRQ_RXE", selCode);
         return false;
     }
 
     uint8_t buf[3] = {};
     size_t actual  = 0;
     esp_err_t err2 = readFifo(buf, 3, actual);
-    mclog::tagInfo(_tag, "selectLevel(0x{:02X}): readFifo returned {} bytes (err={})", selCode, actual, err2);
+    RF_VINFO("selectLevel(0x{:02X}): readFifo returned {} bytes (err={})", selCode, actual, err2);
     if (err2 != ESP_OK || actual < 1) {
-        mclog::tagWarn(_tag, "selectLevel(0x{:02X}): readFifo failed or got {} bytes", selCode, actual);
+        RF_VWARN("selectLevel(0x{:02X}): readFifo failed or got {} bytes", selCode, actual);
         return false;
     }
 
@@ -634,44 +657,44 @@ bool RfidManager::activateCard()
     // --- Cascade level 1 (SEL = 0x93) ---
     uint8_t uid1[5] = {};
     if (!anticollLevel(uid1, 0x93)) {
-        mclog::tagWarn(_tag, "activateCard: cascade level 1 anticoll failed");
+        RF_VWARN("activateCard: cascade level 1 anticoll failed");
         return false;
     }
-    mclog::tagInfo(_tag, "activateCard: cascade level 1 UID = {:02X}{:02X}{:02X}{:02X}{:02X}", uid1[0], uid1[1],
-                   uid1[2], uid1[3], uid1[4]);
+    RF_VINFO("activateCard: cascade level 1 UID = {:02X}{:02X}{:02X}{:02X}{:02X}", uid1[0], uid1[1],
+             uid1[2], uid1[3], uid1[4]);
 
     uint8_t sak = 0;
     if (!selectLevel(uid1, 0x93, sak)) {
-        mclog::tagWarn(_tag, "activateCard: cascade level 1 select failed");
+        RF_VWARN("activateCard: cascade level 1 select failed");
         return false;
     }
-    mclog::tagInfo(_tag, "activateCard: cascade level 1 SAK = 0x{:02X}", sak);
+    RF_VINFO("activateCard: cascade level 1 SAK = 0x{:02X}", sak);
 
     if (!(sak & 0x04)) {
-        mclog::tagInfo(_tag, "activateCard: single-level UID, card activated");
+        RF_VINFO("activateCard: single-level UID, card activated");
         return true;  // No cascade bit → single-level UID, ACTIVE
     }
 
     // --- Cascade level 2 (SEL = 0x95) – required for NTAG215 (7-byte UID) ---
     uint8_t uid2[5] = {};
     if (!anticollLevel(uid2, 0x95)) {
-        mclog::tagWarn(_tag, "activateCard: cascade level 2 anticoll failed");
+        RF_VWARN("activateCard: cascade level 2 anticoll failed");
         return false;
     }
-    mclog::tagInfo(_tag, "activateCard: cascade level 2 UID = {:02X}{:02X}{:02X}{:02X}{:02X}", uid2[0], uid2[1],
-                   uid2[2], uid2[3], uid2[4]);
+    RF_VINFO("activateCard: cascade level 2 UID = {:02X}{:02X}{:02X}{:02X}{:02X}", uid2[0], uid2[1],
+             uid2[2], uid2[3], uid2[4]);
 
     if (!selectLevel(uid2, 0x95, sak)) {
-        mclog::tagWarn(_tag, "activateCard: cascade level 2 select failed");
+        RF_VWARN("activateCard: cascade level 2 select failed");
         return false;
     }
-    mclog::tagInfo(_tag, "activateCard: cascade level 2 SAK = 0x{:02X}", sak);
+    RF_VINFO("activateCard: cascade level 2 SAK = 0x{:02X}", sak);
 
     bool ok = (sak & 0x04) == 0;
     if (ok) {
-        mclog::tagInfo(_tag, "activateCard: card activated with 7-byte UID");
+        RF_VINFO("activateCard: card activated with 7-byte UID");
     } else {
-        mclog::tagWarn(_tag, "activateCard: cascade bit still set after final SELECT");
+        RF_VWARN("activateCard: cascade bit still set after final SELECT");
     }
     return ok;
 }
@@ -700,7 +723,7 @@ bool RfidManager::readNtag215(std::vector<uint8_t>& outData)
 
         auto irq = pollInterrupts(IRQ_RXE, 25);  // Increased from 12 to 25ms
         if (!(irq & IRQ_RXE)) {
-            mclog::tagWarn(_tag, "readNtag215: page {} read timeout (IRQ=0x{:08X})", page, irq);
+            RF_VWARN("readNtag215: page {} read timeout (IRQ=0x{:08X})", page, irq);
             return false;
         }
 

@@ -110,7 +110,13 @@ void AppAvatar::onOpen()
         }
         _rfid_decorator_id = GetStackChan().avatar().addDecorator(std::move(dec));
     });
-    GetHAL().onRfidTagRemoved.connect([this]() { _rfid_decorator_id = -1; });
+    GetHAL().onRfidTagRemoved.connect([this]() {
+        LvglLockGuard lock;
+        if (_rfid_decorator_id >= 0) {
+            GetStackChan().avatar().removeDecorator(_rfid_decorator_id);
+            _rfid_decorator_id = -1;
+        }
+    });
     GetHAL().onRfidTagRaw.connect([]() {
         view::pop_a_toast("NFC \u30bf\u30b0\u691c\u51fa (\u672a\u5bfe\u5fdc\u5f62\u5f0f)", view::ToastType::Info, 2000);
     });
