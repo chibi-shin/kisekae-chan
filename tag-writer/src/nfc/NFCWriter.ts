@@ -10,13 +10,19 @@
  * Each page = 4 bytes; write one page at a time.
  */
 
-import NfcManager, {
-  NfcTech,
-  MifareUltralightCommand,
-  Ndef,
-} from "react-native-nfc-manager";
 import { Platform } from "react-native";
-import { toNtag215Pages } from "../encoder/sctag_encoder";
+import { toNtag215Pages } from "../encoder/sct3_encoder";
+
+// react-native-nfc-manager touches native modules at import time, which crashes
+// the Expo Web preview. Load it lazily and only on a real device.
+let NfcManager: any = null;
+let NfcTech: any = {};
+if (Platform.OS !== "web") {
+  // eslint-disable-next-line @typescript-eslint/no-var-requires
+  const mod = require("react-native-nfc-manager");
+  NfcManager = mod.default;
+  NfcTech = mod.NfcTech;
+}
 
 const NTAG215_FIRST_PAGE = 4;
 const NTAG215_LAST_PAGE = 129; // inclusive
@@ -35,9 +41,14 @@ export type NFCWriteResult =
  * Returns false if NFC is unavailable on this device.
  */
 export async function nfcInit(): Promise<boolean> {
-  const supported = await NfcManager.isSupported();
-  if (supported) await NfcManager.start();
-  return supported;
+  if (Platform.OS === "web") return false; // no NFC on the web preview
+  try {
+    const supported = await NfcManager.isSupported();
+    if (supported) await NfcManager.start();
+    return supported;
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -83,8 +94,13 @@ export async function writeTag(
     return { success: false, error: `Payload too large: ${binary.length} bytes (max 504)` };
   }
 
+  // Debug: log binary info
+  console.log(`[NFC] Writing ${binary.length} bytes, magic: ${Array.from(binary.slice(0, 4)).map(b => String.fromCharCode(b)).join("")}`);
+  console.log(`[NFC] Compression flag: ${binary.length >= 7 ? (binary[6] & 0x80 ? "yes" : "no") : "N/A"}`);
+
   const pages = toNtag215Pages(binary);
   const total = pages.length;
+  console.log(`[NFC] Split into ${total} pages`);
 
   try {
     if (Platform.OS === "ios") {
@@ -106,18 +122,40 @@ async function _writeIOS(
   total: number,
   onProgress?: (p: WriteProgress) => void
 ): Promise<NFCWriteResult> {
-  await NfcManager.requestTechnology(NfcTech.MifareIOS);
+  try {
+    await NfcManager.requestTechnology(NfcTech.MifareIOS);
+  } catch (e) {
+    throw new Error(`Failed to connect to tag: ${e instanceof Error ? e.message : String(e)}`);
+  }
 
   let page = NTAG215_FIRST_PAGE;
   for (let i = 0; i < pages.length; i++, page++) {
     if (page > NTAG215_LAST_PAGE) break;
-    const [b0, b1, b2, b3] = pages[i];
-    // NTAG215 WRITE command: 0xA2 + page + 4 data bytes
-    await NfcManager.sendMifareCommandIOS([0xA2, page, b0, b1, b2, b3]);
+    const pageData = pages[i];
+    if (!pageData || pageData.length !== 4) {
+      throw new Error(`Invalid page data at index ${i}: expected 4 bytes, got ${pageData?.length ?? 0}`);
+    }
+    const [b0, b1, b2, b3] = pageData;
+    console.log(`[NFC] Page ${page}: [0x${b0.toString(16).padStart(2, '0')}, 0x${b1.toString(16).padStart(2, '0')}, 0x${b2.toString(16).padStart(2, '0')}, 0x${b3.toString(16).padStart(2, '0')}]`);
+    try {
+      // NTAG215 WRITE command: 0xA2 + page + 4 data bytes
+      // Add 10-second timeout to handle tag removal or stall
+      const writePromise = NfcManager.sendMifareCommandIOS([0xA2, page, b0, b1, b2, b3]);
+      const timeoutPromise = new Promise<never>((_, reject) =>
+        setTimeout(() => reject(new Error("Write timeout (tag may have been removed)")), 10000)
+      );
+      await Promise.race([writePromise, timeoutPromise]);
+    } catch (e) {
+      throw new Error(`Write page ${page} failed: ${e instanceof Error ? e.message : String(e)}`);
+    }
     onProgress?.({ page: i + 1, total });
   }
 
-  await NfcManager.cancelTechnologyRequest();
+  try {
+    await NfcManager.cancelTechnologyRequest();
+  } catch {
+    // ignore cancel errors
+  }
   return { success: true };
 }
 
@@ -128,16 +166,38 @@ async function _writeAndroid(
   total: number,
   onProgress?: (p: WriteProgress) => void
 ): Promise<NFCWriteResult> {
-  await NfcManager.requestTechnology(NfcTech.MifareUltralight);
+  try {
+    await NfcManager.requestTechnology(NfcTech.MifareUltralight);
+  } catch (e) {
+    throw new Error(`Failed to connect to tag: ${e instanceof Error ? e.message : String(e)}`);
+  }
 
   let page = NTAG215_FIRST_PAGE;
   for (let i = 0; i < pages.length; i++, page++) {
     if (page > NTAG215_LAST_PAGE) break;
-    await NfcManager.mifareUltralightHandlerAndroid.writePage(page, Array.from(pages[i]));
+    const pageData = pages[i];
+    if (!pageData || pageData.length !== 4) {
+      throw new Error(`Invalid page data at index ${i}: expected 4 bytes, got ${pageData?.length ?? 0}`);
+    }
+    console.log(`[NFC] Page ${page}: [0x${pageData[0].toString(16).padStart(2, '0')}, 0x${pageData[1].toString(16).padStart(2, '0')}, 0x${pageData[2].toString(16).padStart(2, '0')}, 0x${pageData[3].toString(16).padStart(2, '0')}]`);
+    try {
+      // Add 10-second timeout to handle tag removal or stall
+      const writePromise = NfcManager.mifareUltralightHandlerAndroid.mifareUltralightWritePage(page, Array.from(pageData));
+      const timeoutPromise = new Promise<never>((_, reject) =>
+        setTimeout(() => reject(new Error("Write timeout (tag may have been removed)")), 10000)
+      );
+      await Promise.race([writePromise, timeoutPromise]);
+    } catch (e) {
+      throw new Error(`Write page ${page} failed: ${e instanceof Error ? e.message : String(e)}`);
+    }
     onProgress?.({ page: i + 1, total });
   }
 
-  await NfcManager.cancelTechnologyRequest();
+  try {
+    await NfcManager.cancelTechnologyRequest();
+  } catch {
+    // ignore cancel errors
+  }
   return { success: true };
 }
 
