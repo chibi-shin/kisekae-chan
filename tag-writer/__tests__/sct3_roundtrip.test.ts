@@ -21,6 +21,7 @@ import {
   SCT3_TEXT_FLAG,
   SCT3_MAX_TEXT_BYTES,
   utf8Encode,
+  expandToCanvas,
 } from "../src/encoder/sct3_encoder";
 
 /** Build an all-transparent full-canvas buffer, then optionally set pixels. */
@@ -207,6 +208,21 @@ describe("SCT3 text field", () => {
     expect(res.binary[4] & SCT3_TEXT_FLAG).toBe(0);
     expect(res.textBytes).toBe(0);
     expect(decodeSct3(res.binary).text).toBe("");
+  });
+
+  it("expandToCanvas restores pixels to their original canvas positions (read-back)", () => {
+    const a = blankCanvas();
+    setPx(a, 10, 10, 1);
+    setPx(a, 11, 10, 2);
+    setPx(a, 10, 11, 3);
+    const res = encodeSct3({
+      palette: [{ r: 1, g: 2, b: 3 }, { r: 4, g: 5, b: 6 }, { r: 7, g: 8, b: 9 }],
+      layers: [{ indexed: a, move: Move.None, fxFlags: 0, speed: 0 }],
+      compress: false,
+    });
+    const dec = decodeSct3(res.binary);
+    const restored = expandToCanvas(dec.layers[0], dec.canvasW, dec.canvasH);
+    expect(Array.from(restored)).toEqual(Array.from(a));
   });
 
   it("throws when the text exceeds the 1-byte length prefix", () => {

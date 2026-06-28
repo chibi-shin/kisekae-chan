@@ -15,18 +15,21 @@ import {
   TouchableOpacity,
   ActivityIndicator,
   Animated,
+  Alert,
   Platform,
 } from "react-native";
 import { useEditorStore } from "../store/useEditorStore";
 import { indexedToPngDataUri } from "../encoder/png";
-import { nfcInit, nfcCancel, writeTag, writeTagMock, WriteProgress } from "../nfc/NFCWriter";
-import { fxSummary } from "../encoder/sct3_encoder";
+import { nfcInit, nfcCancel, writeTag, writeTagMock, readTag, readTagMock, WriteProgress } from "../nfc/NFCWriter";
+import { fxSummary, decodeSct3 } from "../encoder/sct3_encoder";
 
 type WriteState = "idle" | "waiting" | "writing" | "done" | "error";
 
 export function WriteScreen() {
   const { layers, colors, canvasW, canvasH, rev, targetCapacity, text } = useEditorStore();
   const encode = useEditorStore((s) => s.encode);
+  const loadDecoded = useEditorStore((s) => s.loadDecoded);
+  const [reading, setReading] = useState(false);
 
   const result = useMemo(() => {
     try { return encode(); } catch { return null; }
@@ -63,7 +66,12 @@ export function WriteScreen() {
   if (!result || result.layers.length === 0) {
     return (
       <View style={styles.empty}>
-        <Text style={styles.emptyText}>「エディタ」タブで絵を描いてください</Text>
+        <Text style={styles.emptyText}>「エディタ」タブで絵を描く{"\n"}または既存タグから読み込み</Text>
+        <TouchableOpacity style={styles.readBtn} disabled={reading} onPress={() => startRead(nfcReady !== true)}>
+          <Text style={styles.readBtnText}>
+            {reading ? "読み込み中..." : nfcReady === true ? "📥 タグから読み込む" : "🧪 読み込みをシミュレート"}
+          </Text>
+        </TouchableOpacity>
       </View>
     );
   }
@@ -88,6 +96,41 @@ export function WriteScreen() {
   }
 
   const reset = () => { setWriteState("idle"); setProgress(null); setErrorMsg(""); };
+
+  function doRead(mock: boolean) {
+    setReading(true);
+    const reader = mock ? readTagMock : readTag;
+    reader()
+      .then((res) => {
+        setReading(false);
+        if (!res.success) { Alert.alert("読み込み失敗", res.error); return; }
+        try {
+          const dec = decodeSct3(res.binary);
+          loadDecoded(dec);
+          Alert.alert("読み込み完了", dec.text ? `メッセージ: ${dec.text}` : "タグの内容をエディタに読み込みました");
+        } catch {
+          Alert.alert("読み込み失敗", "StackChan のタグではないか、データが壊れています");
+        }
+      })
+      .catch((e) => {
+        setReading(false);
+        Alert.alert("読み込み失敗", e?.message ?? "予期しないエラー");
+      });
+  }
+
+  function startRead(mock: boolean) {
+    const hasContent = !!result && result.layers.length > 0;
+    if (hasContent) {
+      Alert.alert("タグから読み込み", "現在の編集内容は上書きされます。よろしいですか？", [
+        { text: "キャンセル", style: "cancel" },
+        { text: "読み込む", style: "destructive", onPress: () => doRead(mock) },
+      ]);
+    } else {
+      doRead(mock);
+    }
+  }
+
+  const readLabel = reading ? "読み込み中..." : nfcReady === true ? "📥 タグから読み込む" : "🧪 読み込みをシミュレート";
 
   // small read-only composite preview
   const previewCell = 4;
@@ -150,6 +193,12 @@ export function WriteScreen() {
             <Text style={styles.mockBtnText}>🧪 書き込みをシミュレート</Text>
           </TouchableOpacity>
         </View>
+      )}
+
+      {writeState === "idle" && (
+        <TouchableOpacity style={styles.readBtn} disabled={reading} onPress={() => startRead(nfcReady !== true)}>
+          <Text style={styles.readBtnText}>{readLabel}</Text>
+        </TouchableOpacity>
       )}
 
       {writeState === "waiting" && (
@@ -232,4 +281,6 @@ const styles = StyleSheet.create({
   mockSection: { gap: 12, alignItems: "center" },
   mockBtn: { backgroundColor: "#2a2a1e", borderWidth: 1, borderColor: "#aa8822", borderRadius: 14, padding: 18, alignItems: "center", width: "100%" },
   mockBtnText: { color: "#ffcc44", fontSize: 16, fontWeight: "700" },
+  readBtn: { backgroundColor: "#1c2436", borderWidth: 1, borderColor: "#4466cc", borderRadius: 14, padding: 16, alignItems: "center", marginTop: 12 },
+  readBtnText: { color: "#9cf", fontSize: 16, fontWeight: "700" },
 });

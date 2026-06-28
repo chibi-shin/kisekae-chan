@@ -7,7 +7,9 @@
 import { create } from "zustand";
 import {
   encodeSct3,
+  expandToCanvas,
   Sct3EncodeResult,
+  Sct3Decoded,
   Move,
   FX_RANDOM_SHIFT,
   Color,
@@ -108,6 +110,9 @@ interface EditorState {
   /** Optional message embedded in the tag; the AI agent reacts to it on read. */
   text: string;
   setText: (t: string) => void;
+
+  /** Replace the whole editor with a tag decoded from NFC (clears undo history). */
+  loadDecoded: (dec: Sct3Decoded) => void;
 
   targetCapacity: number;   // bytes; drives the fit indicator
   setTargetCapacity: (bytes: number) => void;
@@ -283,6 +288,35 @@ export const useEditorStore = create<EditorState>((set, get) => ({
 
   text: "",
   setText: (t) => set((s) => ({ text: t, rev: s.rev + 1 })),
+
+  loadDecoded: (dec) =>
+    set((s) => {
+      const canvasW = dec.canvasW || CANVAS_W;
+      const canvasH = dec.canvasH || CANVAS_H;
+      // dec.palette[0] is the transparent placeholder; real colors start at [1].
+      const colors = dec.palette.slice(1).map((c) => ({ r: c.r, g: c.g, b: c.b }));
+      const layers: EditorLayer[] = dec.layers.map((L, i) => ({
+        indexed: expandToCanvas(L, canvasW, canvasH),
+        move: L.move,
+        fxFlags: L.fxFlags,
+        speed: L.speed,
+        visible: true,
+        name: `レイヤー${i + 1}`,
+      }));
+      while (layers.length < MAX_LAYERS) layers.push(makeLayer(`レイヤー${layers.length + 1}`));
+      return {
+        canvasW,
+        canvasH,
+        colors: colors.length ? colors : DEFAULT_COLORS.slice(1),
+        selectedIdx: 1,
+        layers,
+        activeLayer: 0,
+        text: dec.text ?? "",
+        past: [],
+        future: [],
+        rev: s.rev + 1,
+      };
+    }),
 
   targetCapacity: TAG_CAPACITY.NTAG215,
   setTargetCapacity: (bytes) => set({ targetCapacity: bytes }),

@@ -11,7 +11,7 @@
  */
 
 import { Platform } from "react-native";
-import { toNtag215Pages } from "../encoder/sct3_encoder";
+import { toNtag215Pages, encodeSct3, Move } from "../encoder/sct3_encoder";
 
 // react-native-nfc-manager touches native modules at import time, which crashes
 // the Expo Web preview. Load it lazily and only on a real device.
@@ -34,6 +34,10 @@ export type WriteProgress = {
 
 export type NFCWriteResult =
   | { success: true }
+  | { success: false; error: string };
+
+export type NFCReadResult =
+  | { success: true; binary: Uint8Array }
   | { success: false; error: string };
 
 /**
@@ -199,6 +203,86 @@ async function _writeAndroid(
     // ignore cancel errors
   }
   return { success: true };
+}
+
+// ── read back ──────────────────────────────────────────────────────────────
+
+const NTAG215_USER_BYTES = 504; // pages 4..129
+
+/**
+ * Simulated read for development without hardware: returns a small sample tag
+ * (one red pixel + a message) so the decode→editor flow can be tested.
+ */
+export async function readTagMock(): Promise<NFCReadResult> {
+  await new Promise(r => setTimeout(r, 300));
+  const indexed = new Uint8Array(64 * 48);
+  indexed[10 * 64 + 10] = 1;
+  const res = encodeSct3({
+    palette: [{ r: 255, g: 64, b: 64 }],
+    layers: [{ indexed, move: Move.None, fxFlags: 0, speed: 128 }],
+    text: "サンプルタグ。読み込みテスト",
+    compress: false,
+  });
+  return { success: true, binary: res.binary };
+}
+
+/**
+ * Read the NTAG215 user data area (504 bytes) back from a tag. The caller
+ * decodes it with decodeSct3(). NTAG READ (0x30) returns 4 pages (16 bytes)
+ * per call, so we step in 4-page chunks from page 4.
+ */
+export async function readTag(): Promise<NFCReadResult> {
+  try {
+    if (Platform.OS === "ios") {
+      return await _readIOS();
+    } else {
+      return await _readAndroid();
+    }
+  } catch (e) {
+    await nfcCancel();
+    const msg = e instanceof Error ? e.message : String(e);
+    return { success: false, error: msg };
+  }
+}
+
+/** Assemble collected 16-byte chunks into the 504-byte user area. */
+function _assemble(chunks: number[][]): Uint8Array {
+  const flat: number[] = [];
+  for (const c of chunks) for (const b of c) flat.push(b);
+  return Uint8Array.from(flat.slice(0, NTAG215_USER_BYTES));
+}
+
+async function _readIOS(): Promise<NFCReadResult> {
+  try {
+    await NfcManager.requestTechnology(NfcTech.MifareIOS);
+  } catch (e) {
+    throw new Error(`Failed to connect to tag: ${e instanceof Error ? e.message : String(e)}`);
+  }
+  const chunks: number[][] = [];
+  // pages 4,8,...,128 → 32 reads × 16 bytes = 512 bytes (sliced to 504)
+  for (let page = NTAG215_FIRST_PAGE; page <= NTAG215_LAST_PAGE; page += 4) {
+    const resp: number[] = await NfcManager.sendMifareCommandIOS([0x30, page]); // READ
+    if (!resp || resp.length < 16) throw new Error(`Read page ${page} returned ${resp?.length ?? 0} bytes`);
+    chunks.push(resp.slice(0, 16));
+  }
+  try { await NfcManager.cancelTechnologyRequest(); } catch { /* ignore */ }
+  return { success: true, binary: _assemble(chunks) };
+}
+
+async function _readAndroid(): Promise<NFCReadResult> {
+  try {
+    await NfcManager.requestTechnology(NfcTech.MifareUltralight);
+  } catch (e) {
+    throw new Error(`Failed to connect to tag: ${e instanceof Error ? e.message : String(e)}`);
+  }
+  const chunks: number[][] = [];
+  for (let page = NTAG215_FIRST_PAGE; page <= NTAG215_LAST_PAGE; page += 4) {
+    const resp: number[] = await NfcManager.mifareUltralightHandlerAndroid.mifareUltralightReadPages(page);
+    if (!resp || resp.length < 16) throw new Error(`Read page ${page} returned ${resp?.length ?? 0} bytes`);
+    chunks.push(resp.slice(0, 16));
+  }
+  try { await NfcManager.cancelTechnologyRequest(); } catch { /* ignore */ }
+  return { success: true, binary: _assemble(chunks) };
 }
 
 /**

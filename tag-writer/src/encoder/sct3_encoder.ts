@@ -372,6 +372,24 @@ export interface Sct3Decoded {
   text: string;         // embedded UTF-8 message ("" when absent)
 }
 
+/**
+ * Re-expand a decoded (trimmed-bbox) layer back onto a full canvasW×canvasH
+ * indexed buffer, placing it at (originX, originY). Inverse of trimBounds +
+ * packLayer — used to load a tag back into the editor.
+ */
+export function expandToCanvas(layer: Sct3DecodedLayer, canvasW: number, canvasH: number): Uint8Array {
+  const out = new Uint8Array(canvasW * canvasH);
+  for (let y = 0; y < layer.h; y++) {
+    for (let x = 0; x < layer.w; x++) {
+      const cx = layer.originX + x;
+      const cy = layer.originY + y;
+      if (cx < 0 || cy < 0 || cx >= canvasW || cy >= canvasH) continue;
+      out[cy * canvasW + cx] = layer.indexed[y * layer.w + x];
+    }
+  }
+  return out;
+}
+
 export function decodeSct3(binary: Uint8Array): Sct3Decoded {
   if (binary.length < SCT3_HEADER_SIZE) throw new Error("SCT3: too short");
   for (let i = 0; i < 4; i++) {
