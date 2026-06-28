@@ -19,6 +19,7 @@ namespace stackchan::rfid {
 //   ── Container header (8 bytes, NEVER compressed) ──
 //     [0-3] magic  'S' 'C' 'T' '3'
 //     [4]   flags        bit0 = body is deflate-compressed
+//                        bit1 = body has a trailing UTF-8 text field
 //     [5]   layer_count  1-3
 //     [6]   canvas_w     logical canvas width  (1-64,  default 64)
 //     [7]   canvas_h     logical canvas height (1-48,  default 48)
@@ -38,6 +39,9 @@ namespace stackchan::rfid {
 //                      bit3 scale; bit4..7 = the matching "random" flags.
 //       [6] speed      effect speed (0-255, 128 = 1.0×)
 //       pixels : 4bpp MSB-first, ceil(w*h/2) bytes; high nibble = first pixel.
+//     text (only when flags.bit1 set), AFTER the last layer:
+//       text_len : 1 byte               UTF-8 byte count (0-255)
+//       text     : text_len bytes       UTF-8, not NUL-terminated
 //
 // The firmware renders 1 logical pixel = 5 screen pixels (canvas 64×48 →
 // 320×240), placing each layer at (origin_x*5, origin_y*5) from the top-left.
@@ -51,6 +55,7 @@ constexpr uint8_t kMagic3 = '3';  ///< SCT3
 
 // Flags (header byte 4)
 constexpr uint8_t kCompressionFlag = 0x01;  ///< bit0: body is deflate-compressed
+constexpr uint8_t kTextFlag        = 0x02;  ///< bit1: body has a trailing UTF-8 text field
 
 // Canvas / rendering
 constexpr uint8_t kCanvasMaxW  = 64;

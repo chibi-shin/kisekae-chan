@@ -10,6 +10,7 @@
 #include <cstdint>
 #include <cstddef>
 #include <optional>
+#include <string>
 #include <vector>
 
 namespace stackchan::rfid {
@@ -27,6 +28,7 @@ struct TagLayer {
  */
 struct ParsedTag {
     std::vector<TagLayer> layers;
+    std::string           text;  ///< optional UTF-8 message (empty when absent)
 };
 
 /**

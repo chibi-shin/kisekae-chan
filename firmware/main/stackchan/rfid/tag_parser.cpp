@@ -167,6 +167,15 @@ std::optional<ParsedTag> TagParser::parse(const uint8_t* data, size_t len)
         result.layers.push_back(std::move(layer));
     }
 
+    // 5. Optional trailing UTF-8 text field.
+    if (hdr.flags & kTextFlag) {
+        if (off >= bodyLen) return std::nullopt;
+        uint8_t textLen = bodyPtr[off++];
+        if (off + textLen > bodyLen) return std::nullopt;
+        result.text.assign(reinterpret_cast<const char*>(bodyPtr + off), textLen);
+        off += textLen;
+    }
+
     return result;
 }
 

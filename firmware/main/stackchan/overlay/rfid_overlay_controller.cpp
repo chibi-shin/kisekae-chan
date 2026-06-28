@@ -6,11 +6,13 @@
 #include "rfid_overlay_controller.h"
 #include "overlay_display_decorator.h"
 #include <hal/hal.h>
+#include <hal/board/hal_bridge.h>
 #include <stackchan/stackchan.h>
 #include <stackchan/rfid/tag_parser.h>
 #include <smooth_lvgl.hpp>
 #include <mooncake_log.h>
 #include <memory>
+#include <string>
 
 namespace stackchan::overlay {
 
@@ -50,6 +52,15 @@ void RfidOverlayController::ensureConnected()
             _decorator_ids.push_back(id);
         }
         mclog::tagInfo(_tag, "spawned {} overlay layer(s)", _decorator_ids.size());
+
+        // If the tag carries a message, let the AI agent react to it. This is a
+        // no-op outside AI.Agent mode (no LLM in the Avatar app).
+        if (!pt.text.empty()) {
+            const std::string framed = "NFCタグがかざされました。内容:「" + pt.text +
+                                       "」。これについてスタックチャンとして短く一言反応してください。";
+            mclog::tagInfo(_tag, "tag text -> AI: {}", pt.text);
+            hal_bridge::xiaozhi_invoke_text(framed);
+        }
     });
 
     GetHAL().onRfidTagRemoved.connect([this]() {

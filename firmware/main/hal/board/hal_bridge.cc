@@ -151,4 +151,21 @@ void app_play_sound(const std::string_view& sound)
     app.PlaySound(sound);
 }
 
+void xiaozhi_invoke_text(const std::string& text)
+{
+    // AI.Agent mode only: the Avatar app never starts the Xiaozhi application,
+    // so is_xiaozhi_mode() gates this to online AI sessions.
+    if (text.empty() || !is_xiaozhi_mode()) {
+        return;
+    }
+    auto& app = Application::GetInstance();
+    // Only inject while idle so we don't abort an ongoing reply or recording.
+    if (app.GetDeviceState() != kDeviceStateIdle) {
+        return;
+    }
+    // Reuse the wake-word path: the server treats this text as a user utterance
+    // and responds with TTS + lip-sync.
+    app.WakeWordInvoke(text);
+}
+
 }  // namespace hal_bridge
