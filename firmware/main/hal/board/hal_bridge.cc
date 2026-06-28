@@ -163,9 +163,9 @@ void xiaozhi_invoke_text(const std::string& text)
     if (app.GetDeviceState() != kDeviceStateIdle) {
         return;
     }
-    // Reuse the wake-word path: the server treats this text as a user utterance
-    // and responds with TTS + lip-sync.
-    app.WakeWordInvoke(text);
+    // Send the text as a complete user utterance: the server runs the LLM and
+    // replies with TTS + lip-sync, without opening the microphone for a follow-up.
+    app.SendTextChat(text);
 }
 
 }  // namespace hal_bridge
