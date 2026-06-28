@@ -116,7 +116,7 @@ public:
 
     bool IsExternalPowerConnected()
     {
-        const uint8_t power_status      = ReadReg(0x01);
+        const uint8_t power_status      = ReadPowerStatus();
         const uint8_t current_direction = (power_status & 0b01100000) >> 5;
         const bool is_charging_done     = (power_status & 0b00000111) == 0b00000100;
 
@@ -124,6 +124,44 @@ public:
         // still counts even after the battery is full.
         return current_direction != 2 || is_charging_done;
     }
+
+    // Non-virtual overrides of the Axp2101 helpers so any caller holding a Pmic*
+    // goes through the non-fatal power-status read below instead of the base
+    // class's ReadReg(), which aborts on a transient I2C timeout.
+    bool IsCharging()
+    {
+        return ((ReadPowerStatus() & 0b01100000) >> 5) == 1;
+    }
+
+    bool IsDischarging()
+    {
+        return ((ReadPowerStatus() & 0b01100000) >> 5) == 2;
+    }
+
+private:
+    // The AXP2101 shares the I2C bus with the RFID reader (ST25R3916), the touch
+    // panel (FT6336) and other peripherals. Under heavy bus contention - e.g. an
+    // RFID tag read combined with an image transfer - an I2C transaction can
+    // transiently time out. The base I2cDevice::ReadReg() wraps the transfer in
+    // ESP_ERROR_CHECK(), which calls abort() (rebooting the whole device) on any
+    // error. Power-state polling tolerates a slightly stale sample just fine, so
+    // read the status register (0x01) non-fatally and fall back to the last good
+    // value instead of crashing.
+    uint8_t ReadPowerStatus()
+    {
+        uint8_t value = last_power_status_;
+        if (TryReadRegs(0x01, &value, 1) != ESP_OK) {
+            ESP_LOGW(TAG, "AXP2101 power status read timed out; using cached 0x%02x", last_power_status_);
+            return last_power_status_;
+        }
+        last_power_status_ = value;
+        return value;
+    }
+
+    // Last successfully read value of register 0x01. Defaults to 0 (treated as
+    // externally powered / not discharging) so an early read failure errs toward
+    // keeping the device awake rather than sleeping/shutting down.
+    uint8_t last_power_status_ = 0;
 };
 
 class CustomBacklight : public Backlight {
