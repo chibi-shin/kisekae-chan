@@ -11,6 +11,7 @@
 #include <stackchan/rfid/tag_parser.h>
 #include <smooth_lvgl.hpp>
 #include <mooncake_log.h>
+#include <esp_random.h>
 #include <memory>
 #include <string>
 
@@ -58,9 +59,26 @@ void RfidOverlayController::ensureConnected()
         // short: the server treats this via the wake-word "detect" channel, which
         // rejects long texts.
         if (!pt.text.empty()) {
-            const std::string framed = "「" + pt.text + "」に短く反応して";
-            mclog::tagInfo(_tag, "tag text -> AI: {}", pt.text);
-            hal_bridge::xiaozhi_invoke_text(framed);
+            // Trim trailing whitespace/control bytes (older tags may carry stray
+            // newlines). Safe for UTF-8: these are all single bytes < 0x80.
+            std::string msg = pt.text;
+            while (!msg.empty() && static_cast<unsigned char>(msg.back()) <= 0x20) {
+                msg.pop_back();
+            }
+            if (!msg.empty()) {
+                // Vary the instruction so the AI doesn't repeat the exact same
+                // reply every time (the server's sampling is fixed; the prompt is
+                // the only lever we have). Keep each phrasing short.
+                static const char* const kStyles[] = {
+                    "」に短く反応して", "」に一言！",   "」にツッコんで",
+                    "」の感想を短く",   "」を見てどう？", "」にノリツッコミして",
+                };
+                const char* style = kStyles[esp_random() % (sizeof(kStyles) / sizeof(kStyles[0]))];
+                const std::string framed = "「" + msg + style;
+
+                mclog::tagInfo(_tag, "tag text -> AI: {}", msg);
+                hal_bridge::xiaozhi_invoke_text(framed);
+            }
         }
     });
 
