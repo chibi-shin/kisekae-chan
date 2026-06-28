@@ -285,7 +285,10 @@ export function encodeSct3(input: Sct3Input): Sct3EncodeResult {
   }
 
   // 2. Build the (uncompressed) body: palette + layers + optional text.
-  const textBytes = input.text ? utf8Encode(input.text) : new Uint8Array(0);
+  // Strip trailing whitespace/newlines so a stray return from the editor's
+  // multiline field doesn't end up in the tag (and in the AI prompt).
+  const trimmedText = (input.text ?? "").replace(/\s+$/u, "");
+  const textBytes = trimmedText ? utf8Encode(trimmedText) : new Uint8Array(0);
   if (textBytes.length > SCT3_MAX_TEXT_BYTES) {
     throw new Error(`SCT3: text too long (${textBytes.length} > ${SCT3_MAX_TEXT_BYTES} bytes)`);
   }
