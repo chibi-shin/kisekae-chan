@@ -11,7 +11,7 @@
 #include <assets/assets.h>
 #include <smooth_lvgl.hpp>
 #include <stackchan/stackchan.h>
-#include <stackchan/overlay/overlay_display_decorator.h>
+#include <stackchan/overlay/rfid_overlay_controller.h>
 #include <apps/common/common.h>
 #include <string_view>
 #include <cstdint>
@@ -94,29 +94,9 @@ void AppAvatar::onOpen()
     GetStackChan().attachAvatar(std::move(avatar));
 
     /* ----------------------------- RFID tag overlay --------------------------- */
-    using namespace stackchan::rfid;
-    using namespace stackchan::overlay;
-    GetHAL().onRfidTagDetected.connect([this](const ParsedTag& pt) {
-        LvglLockGuard lock;
-        if (_rfid_decorator_id >= 0) {
-            GetStackChan().avatar().removeDecorator(_rfid_decorator_id);
-            _rfid_decorator_id = -1;
-        }
-        std::unique_ptr<OverlayDisplayDecorator> dec;
-        if (!pt.frames.empty()) {
-            dec = std::make_unique<OverlayDisplayDecorator>(lv_screen_active(), pt.frames, pt.config, true);
-        } else {
-            dec = std::make_unique<OverlayDisplayDecorator>(lv_screen_active(), pt.image, pt.config, true);
-        }
-        _rfid_decorator_id = GetStackChan().avatar().addDecorator(std::move(dec));
-    });
-    GetHAL().onRfidTagRemoved.connect([this]() {
-        LvglLockGuard lock;
-        if (_rfid_decorator_id >= 0) {
-            GetStackChan().avatar().removeDecorator(_rfid_decorator_id);
-            _rfid_decorator_id = -1;
-        }
-    });
+    // Shared controller: spawns one overlay decorator per SCT3 layer on the
+    // avatar. Also activated by AI.AGENT so tags work in both face apps.
+    stackchan::overlay::GetRfidOverlayController().ensureConnected();
     GetHAL().onRfidTagRaw.connect([]() {
         view::pop_a_toast("NFC \u30bf\u30b0\u691c\u51fa (\u672a\u5bfe\u5fdc\u5f62\u5f0f)", view::ToastType::Info, 2000);
     });

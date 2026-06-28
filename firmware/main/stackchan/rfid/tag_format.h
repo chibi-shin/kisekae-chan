@@ -10,89 +10,94 @@
 namespace stackchan::rfid {
 
 // ---------------------------------------------------------------------------
-// Magic / version
+// SCT3 — multi-layer pixel-art tag format.
+//
+// Single source of truth for the wire format is the TypeScript encoder at
+// tag-writer/src/encoder/sct3_encoder.ts; the exact bytes are pinned by
+// tag-writer/__tests__/sct3_roundtrip.test.ts. Keep this header in sync.
+//
+//   ── Container header (8 bytes, NEVER compressed) ──
+//     [0-3] magic  'S' 'C' 'T' '3'
+//     [4]   flags        bit0 = body is deflate-compressed
+//     [5]   layer_count  1-3
+//     [6]   canvas_w     logical canvas width  (1-64,  default 64)
+//     [7]   canvas_h     logical canvas height (1-48,  default 48)
+//
+//   ── Body (deflate stream when flags.bit0 set) ──
+//     pal_len : 1 byte                    opaque color count (0-15)
+//     palette : pal_len × 3 bytes (R,G,B) index 0 = transparent (NOT stored)
+//     layer × layer_count:
+//       [0] origin_x   bbox top-left X in canvas coords (0-63)
+//       [1] origin_y   bbox top-left Y in canvas coords (0-47)
+//       [2] w          bbox width  (1-64)
+//       [3] h          bbox height (1-48)
+//       [4] move       single travel preset (overlay::Move): 0=none
+//                      1=feedL 2=feedR 3=feedU 4=feedD
+//       [5] fxflags    composable effects (overlay kFx*): low nibble = enable,
+//                      high nibble = random. bit0 blink bit1 shake bit2 rotate
+//                      bit3 scale; bit4..7 = the matching "random" flags.
+//       [6] speed      effect speed (0-255, 128 = 1.0×)
+//       pixels : 4bpp MSB-first, ceil(w*h/2) bytes; high nibble = first pixel.
+//
+// The firmware renders 1 logical pixel = 5 screen pixels (canvas 64×48 →
+// 320×240), placing each layer at (origin_x*5, origin_y*5) from the top-left.
 // ---------------------------------------------------------------------------
 
-/// First 4 bytes of every valid SCTagFormat v1 payload
-constexpr uint8_t kMagic0    = 'S';
-constexpr uint8_t kMagic1    = 'C';
-constexpr uint8_t kMagic2    = 'T';
-constexpr uint8_t kMagic3    = '1';  ///< SCT1: raster (palette-indexed bitmap)
-constexpr uint8_t kMagic3_V2 = '2';  ///< SCT2: vector bytecode program
+// Magic
+constexpr uint8_t kMagic0 = 'S';
+constexpr uint8_t kMagic1 = 'C';
+constexpr uint8_t kMagic2 = 'T';
+constexpr uint8_t kMagic3 = '3';  ///< SCT3
+
+// Flags (header byte 4)
+constexpr uint8_t kCompressionFlag = 0x01;  ///< bit0: body is deflate-compressed
+
+// Canvas / rendering
+constexpr uint8_t kCanvasMaxW  = 64;
+constexpr uint8_t kCanvasMaxH  = 48;
+constexpr uint8_t kScreenScale = 5;  ///< logical px → screen px
+constexpr uint8_t kMaxLayers   = 3;
+constexpr uint8_t kMaxPalette  = 15;  ///< opaque colors (index 1..15)
 
 // ---------------------------------------------------------------------------
-// Pixel format constants (header byte 6)
+// Header layouts
 // ---------------------------------------------------------------------------
 
-constexpr uint8_t kFmtMono = 0;  ///< 1 bpp, no palette
-constexpr uint8_t kFmt2bpp = 1;  ///< 2 bpp, 4-color palette (3 bytes × 4 = 12 bytes)
-constexpr uint8_t kFmt4bpp = 2;  ///< 4 bpp, 16-color palette (3 bytes × 16 = 48 bytes)
-
-constexpr uint8_t kCompressionFlag = 0x80;  ///< Bit 7: compression flag (1 = compressed)
-
-// ---------------------------------------------------------------------------
-// Layer constants (header byte 7)
-// ---------------------------------------------------------------------------
-
-constexpr uint8_t kLayerOverlay  = 0;  ///< Rendered in front of the face
-constexpr uint8_t kLayerUnderlay = 1;  ///< Rendered behind the face
-
-// ---------------------------------------------------------------------------
-// Duration constants (header bytes 8-9, big-endian uint16)
-// ---------------------------------------------------------------------------
-
-constexpr uint16_t kDurationPresent = 0x0000;  ///< Display while tag is in field
-constexpr uint16_t kDurationForever = 0xFFFF;  ///< Never auto-remove
-
-// ---------------------------------------------------------------------------
-// Header layout
-// ---------------------------------------------------------------------------
-
-/**
- * @brief Raw 16-byte header at offset 0 of the NTAG215 user data area.
- *
- * Total payload size:
- *   header (16) + palette (0/12/48) + pixel data (w×h÷8÷2÷4 bytes)
- *
- * Recommended maximums for NTAG215 (~492 bytes user data):
- *   32×24 @ 4 bpp: 16 + 48 + 384 = 448 bytes  ✓
- *   32×32 @ 2 bpp: 16 + 12 + 256 = 284 bytes  ✓
- */
-struct TagHeader {
-    uint8_t magic[4];      ///< 'S','C','T','1'
-    uint8_t width;         ///< Image width  (1–64)
-    uint8_t height;        ///< Image height (1–64)
-    uint8_t pixel_format;  ///< kFmtMono / kFmt2bpp / kFmt4bpp
-    uint8_t layer;         ///< kLayerOverlay / kLayerUnderlay
-    uint8_t duration_hi;   ///< Display duration [ms] high byte (big-endian)
-    uint8_t duration_lo;   ///< Display duration [ms] low byte
-    uint8_t anim_preset;   ///< AnimPreset ID (0–15)
-    uint8_t anim_speed;    ///< Speed (0–255, 128 = 1.0×)
-    int8_t x_offset;       ///< X center offset in pixels  (-128 to +127)
-    int8_t y_offset;       ///< Y center offset in pixels  (-128 to +127)
-    uint8_t amplitude;     ///< Animation amplitude (0–255)
-    uint8_t scale;         ///< Image scale (0–255, 128 = 1.0×)
+/// 8-byte container header at offset 0 of the (NDEF-stripped) tag payload.
+struct ContainerHeader {
+    uint8_t magic[4];     ///< 'S','C','T','3'
+    uint8_t flags;        ///< bit0 = compressed
+    uint8_t layer_count;  ///< 1-3
+    uint8_t canvas_w;     ///< 1-64
+    uint8_t canvas_h;     ///< 1-48
 } __attribute__((packed));
 
-static_assert(sizeof(TagHeader) == 16, "TagHeader must be exactly 16 bytes");
+static_assert(sizeof(ContainerHeader) == 8, "ContainerHeader must be exactly 8 bytes");
+
+/// 7-byte per-layer sub-header, immediately followed by ceil(w*h/2) pixel bytes.
+struct LayerHeader {
+    uint8_t origin_x;  ///< bbox top-left X (canvas coords)
+    uint8_t origin_y;  ///< bbox top-left Y
+    uint8_t w;         ///< bbox width
+    uint8_t h;         ///< bbox height
+    uint8_t move;      ///< single travel preset (overlay::Move)
+    uint8_t fxflags;   ///< composable effects: low nibble enable, high nibble random
+    uint8_t speed;     ///< effect speed (128 = 1.0×)
+} __attribute__((packed));
+
+static_assert(sizeof(LayerHeader) == 7, "LayerHeader must be exactly 7 bytes");
+
+constexpr size_t kContainerHeaderSize = sizeof(ContainerHeader);
+constexpr size_t kLayerHeaderSize     = sizeof(LayerHeader);
 
 // ---------------------------------------------------------------------------
-// Size helpers (constexpr)
+// Size helper
 // ---------------------------------------------------------------------------
 
-constexpr size_t kHeaderSize = sizeof(TagHeader);
-
-constexpr size_t paletteBytes(uint8_t fmt)
+/// 4bpp packed pixel-data byte count for a w×h layer.
+constexpr size_t packedPixelBytes(uint8_t w, uint8_t h)
 {
-    return (fmt == kFmt4bpp) ? 48u : (fmt == kFmt2bpp) ? 12u : 0u;
-}
-
-constexpr size_t pixelBytes(uint8_t w, uint8_t h, uint8_t fmt)
-{
-    size_t total = (size_t)w * h;
-    if (fmt == kFmtMono) return (total + 7) / 8;
-    if (fmt == kFmt2bpp) return (total + 3) / 4;
-    /* kFmt4bpp */ return (total + 1) / 2;
+    return ((size_t)w * h + 1) / 2;
 }
 
 }  // namespace stackchan::rfid

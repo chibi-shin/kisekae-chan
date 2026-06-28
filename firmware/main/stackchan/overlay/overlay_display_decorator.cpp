@@ -4,10 +4,10 @@
  * SPDX-License-Identifier: MIT
  */
 #include "overlay_display_decorator.h"
+#include <stackchan/rfid/tag_format.h>
 #include <hal/hal.h>
 #include <mooncake_log.h>
 #include <cmath>
-#include <algorithm>
 
 using namespace uitk;
 using namespace uitk::lvgl_cpp;
@@ -15,46 +15,41 @@ using namespace stackchan::avatar;
 
 namespace stackchan::overlay {
 
-// ---------------------------------------------------------------------------
-// Constants
-// ---------------------------------------------------------------------------
-
-static constexpr float kTwoPi          = 6.28318530718f;
-static constexpr float kSlideInTimeSec = 0.5f;  // slide-in duration (seconds)
-static constexpr float kPopInTimeSec   = 0.3f;  // pop-in duration (seconds)
-static constexpr int kShakeRange       = 4;     // base shake pixel range
+static constexpr float kTwoPi    = 6.28318530718f;
+static constexpr int kScreenW    = 320;
+static constexpr int kScreenH    = 240;
+static constexpr int kScale      = rfid::kScreenScale;  // 5
+static constexpr float kFeedBase = 60.0f;               // px/sec at speed 128
 
 // ---------------------------------------------------------------------------
-// Constructor / Destructor
+// Construction
 // ---------------------------------------------------------------------------
 
 OverlayDisplayDecorator::OverlayDisplayDecorator(lv_obj_t* parent, const OverlayImage& image,
-                                                 const OverlayConfig& config, bool debug_fullscreen)
-    : _image(image), _config(config), _debug_fullscreen(debug_fullscreen)
+                                                 const OverlayConfig& config)
+    : _image(image), _config(config)
 {
+    _base_x    = (int)_config.origin_x * kScale;
+    _base_y    = (int)_config.origin_y * kScale;
+    _content_w = (int)_image.width * kScale;
+    _content_h = (int)_image.height * kScale;
+    // Seed the per-instance PRNG so random effects on different layers/tags do
+    // not move in lock-step.
+    _rng = 0x9E3779B9u ^ ((uint32_t)(uintptr_t)this * 2654435761u) ^ (uint32_t)config.fxFlags;
+    if (_rng == 0) _rng = 0x2545F491u;
     buildArgbBuffer();
     createWidget(parent);
 }
 
-OverlayDisplayDecorator::OverlayDisplayDecorator(lv_obj_t* parent, std::vector<RenderedFrame> frames,
-                                                 const OverlayConfig& config, bool debug_fullscreen)
-    : _config(config), _frames(std::move(frames)), _is_multiframe(true), _debug_fullscreen(debug_fullscreen)
+float OverlayDisplayDecorator::rngf()
 {
-    if (!_frames.empty()) {
-        buildFrameDescriptors();
-        createVectorWidget(parent);
-    }
+    _rng ^= _rng << 13;
+    _rng ^= _rng >> 17;
+    _rng ^= _rng << 5;
+    return (float)(_rng & 0x00FFFFFFu) / (float)0x01000000u;  // [0,1)
 }
 
-OverlayDisplayDecorator::~OverlayDisplayDecorator()
-{
-    // _widget unique_ptr destructs first, which calls lv_obj_del internally.
-    // _argb_buf destructs next; the LVGL object is already gone so no dangling pointer.
-}
-
-// ---------------------------------------------------------------------------
-// Internal setup
-// ---------------------------------------------------------------------------
+OverlayDisplayDecorator::~OverlayDisplayDecorator() = default;
 
 void OverlayDisplayDecorator::buildArgbBuffer()
 {
@@ -64,25 +59,23 @@ void OverlayDisplayDecorator::buildArgbBuffer()
 
     for (int y = 0; y < h; ++y) {
         for (int x = 0; x < w; ++x) {
-            Color c = _image.getPixelColor(x, y);
-            // LVGL ARGB8888 in memory (little-endian): B G R A
+            Color c            = _image.getPixelColor(x, y);
             size_t off         = ((size_t)y * w + x) * 4;
-            _argb_buf[off]     = c.b;
+            _argb_buf[off]     = c.b;  // LVGL ARGB8888 little-endian: B G R A
             _argb_buf[off + 1] = c.g;
             _argb_buf[off + 2] = c.r;
             _argb_buf[off + 3] = c.a;
         }
     }
 
-    // Fill lv_image_dsc_t header
     _img_dsc.header.magic      = LV_IMAGE_HEADER_MAGIC;
     _img_dsc.header.cf         = LV_COLOR_FORMAT_ARGB8888;
     _img_dsc.header.flags      = 0;
-    _img_dsc.header.w          = (uint32_t)_image.width;
-    _img_dsc.header.h          = (uint32_t)_image.height;
-    _img_dsc.header.stride     = (uint32_t)_image.width * 4;
+    _img_dsc.header.w          = (uint32_t)w;
+    _img_dsc.header.h          = (uint32_t)h;
+    _img_dsc.header.stride     = (uint32_t)w * 4;
     _img_dsc.header.reserved_2 = 0;
-    _img_dsc.data_size         = (uint32_t)_image.width * _image.height * 4;
+    _img_dsc.data_size         = (uint32_t)w * h * 4;
     _img_dsc.data              = _argb_buf.data();
     _img_dsc.reserved          = nullptr;
 }
@@ -92,90 +85,31 @@ void OverlayDisplayDecorator::createWidget(lv_obj_t* parent)
     _widget = std::make_unique<Image>(parent);
     _widget->setSrc(&_img_dsc);
 
-    if (_debug_fullscreen) {
-        // Debug: stretch to fill the parent (screen) exactly.
-        // Give the object the full screen size and let LVGL stretch the source into it.
-        // This sizes the object's box to 320x240 (avoiding the transform-clip issue that
-        // limited lv_image_set_scale_x/y to the top-left quarter).
-        int32_t screen_w = lv_obj_get_width(parent);
-        int32_t screen_h = lv_obj_get_height(parent);
-        mclog::tagInfo("ODD", "[SCT1 fullscreen] img={}x{}  screen={}x{}", (int)_image.width, (int)_image.height,
-                       (int)screen_w, (int)screen_h);
-        _widget->setAlign(LV_ALIGN_TOP_LEFT);
-        _widget->setPos(0, 0);
-        _widget->setSize(screen_w, screen_h);
-        lv_image_set_inner_align(_widget->get(), LV_IMAGE_ALIGN_STRETCH);
-    } else {
-        _widget->setAlign(LV_ALIGN_CENTER);
-        _widget->setPos(_config.x, _config.y);
-        _widget->setTransformPivot(_image.width / 2, _image.height / 2);
-        uint32_t baseScale = toLvglScale(_config.scale);
-        lv_image_set_scale(_widget->get(), baseScale);
-    }
+    // Display the trimmed bbox at kScale× via STRETCH, with anti-aliasing off so
+    // each logical pixel stays a crisp kScale×kScale block (nearest-neighbor).
+    _widget->setAlign(LV_ALIGN_TOP_LEFT);
+    _widget->setSize(_content_w, _content_h);
+    _widget->setPos(_base_x, _base_y);
+    lv_image_set_inner_align(_widget->get(), LV_IMAGE_ALIGN_STRETCH);
+    lv_image_set_antialias(_widget->get(), false);
+
+    // Rotation / scale effects pivot about the content center.
+    lv_obj_set_style_transform_pivot_x(_widget->get(), _content_w / 2, LV_PART_MAIN);
+    lv_obj_set_style_transform_pivot_y(_widget->get(), _content_h / 2, LV_PART_MAIN);
 }
 
 // ---------------------------------------------------------------------------
-// SCT2 vector frame setup
-// ---------------------------------------------------------------------------
-
-void OverlayDisplayDecorator::buildFrameDescriptors()
-{
-    _frame_dscs.resize(_frames.size());
-    for (size_t i = 0; i < _frames.size(); ++i) {
-        const auto& f       = _frames[i];
-        auto& d             = _frame_dscs[i];
-        d.header.magic      = LV_IMAGE_HEADER_MAGIC;
-        d.header.cf         = LV_COLOR_FORMAT_ARGB8888;
-        d.header.flags      = 0;
-        d.header.w          = f.width;
-        d.header.h          = f.height;
-        d.header.stride     = static_cast<uint32_t>(f.width) * 4;
-        d.header.reserved_2 = 0;
-        d.data_size         = static_cast<uint32_t>(f.width) * f.height * 4;
-        d.data              = f.argb_buf.data();
-        d.reserved          = nullptr;
-    }
-}
-
-void OverlayDisplayDecorator::createVectorWidget(lv_obj_t* parent)
-{
-    if (_frame_dscs.empty()) return;
-    _widget = std::make_unique<Image>(parent);
-    _widget->setSrc(&_frame_dscs[0]);
-
-    if (_debug_fullscreen) {
-        int32_t screen_w = lv_obj_get_width(parent);
-        int32_t screen_h = lv_obj_get_height(parent);
-        mclog::tagInfo("ODD", "[SCT2 fullscreen] frame={}x{}  screen={}x{}", (int)_frames[0].width,
-                       (int)_frames[0].height, (int)screen_w, (int)screen_h);
-        _widget->setAlign(LV_ALIGN_TOP_LEFT);
-        _widget->setPos(0, 0);
-        _widget->setSize(screen_w, screen_h);
-        lv_image_set_inner_align(_widget->get(), LV_IMAGE_ALIGN_STRETCH);
-    } else {
-        _widget->setAlign(LV_ALIGN_CENTER);
-        _widget->setPos(_config.x, _config.y);
-        _widget->setTransformPivot(_frames[0].width / 2, _frames[0].height / 2);
-        lv_image_set_scale(_widget->get(), toLvglScale(_config.scale));
-    }
-}
-
-// ---------------------------------------------------------------------------
-// Frame update
+// Update / animation
 // ---------------------------------------------------------------------------
 
 void OverlayDisplayDecorator::_update()
 {
     uint32_t now = GetHAL().millis();
-
-    // Initialization: record start time on first call
     if (!_started) {
-        _started        = true;
-        _start_ms       = now;
-        _frame_start_ms = now;
+        _started  = true;
+        _start_ms = now;
     }
 
-    // External removal request
     if (_remove_requested) {
         requestDestroy();
         return;
@@ -183,7 +117,6 @@ void OverlayDisplayDecorator::_update()
 
     uint32_t elapsed = now - _start_ms;
 
-    // Timed lifetime check (only when lifetimeMs is a real duration)
     if (_config.lifetimeMs != kLifetimeManaged && _config.lifetimeMs != kLifetimeForever) {
         if (elapsed >= _config.lifetimeMs) {
             requestDestroy();
@@ -191,168 +124,110 @@ void OverlayDisplayDecorator::_update()
         }
     }
 
-    // SCT2: advance frame when the current frame's duration has elapsed
-    if (_is_multiframe && _frames.size() > 1) {
-        uint32_t frameDur = _frames[_cur_frame].duration_ms;
-        if (frameDur > 0 && (now - _frame_start_ms) >= frameDur) {
-            _cur_frame      = (_cur_frame + 1) % _frames.size();
-            _frame_start_ms = now;
-            _widget->setSrc(&_frame_dscs[_cur_frame]);
-        }
-    }
-
     applyAnimation(elapsed);
 }
 
-// ---------------------------------------------------------------------------
-// Animation
-// ---------------------------------------------------------------------------
-
 void OverlayDisplayDecorator::applyAnimation(uint32_t elapsedMs)
 {
-    // Debug fullscreen mode: skip all animation – do not overwrite the scale we set.
-    if (_debug_fullscreen) return;
+    const float t     = (float)elapsedMs / 1000.0f;
+    const float f     = _config.speed / 128.0f;  // 1.0 at speed 128
+    const uint8_t fx  = _config.fxFlags;
+    const uint8_t en  = fx & 0x0f;               // enable bits
+    const uint8_t rnd = (fx >> kFxRandomShift) & 0x0f;  // random bits
 
-    const float t    = (float)elapsedMs / 1000.0f;
-    const float freq = (_config.speed / 128.0f) * 0.5f;  // Hz (0–1 Hz)
-    const float amp  = (float)_config.amplitude;
-    const int bx     = _config.x;
-    const int by     = _config.y;
-
-    switch (_config.preset) {
-        case AnimPreset::Static:
-            // Nothing to do – position was set at construction
-            break;
-
-        case AnimPreset::Float: {
-            float dy = amp * sinf(kTwoPi * freq * t);
-            _widget->setPos(bx, by + (int)dy);
+    // ── 1. Movement: a single travel preset sets the base position. ─────────
+    float posX = (float)_base_x;
+    float posY = (float)_base_y;
+    const float pxPerSec = f * kFeedBase;
+    switch (_config.move) {
+        case Move::None: break;
+        case Move::FeedL: {  // marquee, wraps across the screen (電光掲示板)
+            const float range = (float)(kScreenW + _content_w);
+            posX = (float)kScreenW - fmodf(t * pxPerSec, range);
             break;
         }
-
-        case AnimPreset::Bounce: {
-            float dy = amp * fabsf(sinf(kTwoPi * freq * t));
-            _widget->setPos(bx, by + (int)dy);
+        case Move::FeedR: {
+            const float range = (float)(kScreenW + _content_w);
+            posX = -(float)_content_w + fmodf(t * pxPerSec, range);
             break;
         }
-
-        case AnimPreset::Spin: {
-            // speed/128 full rotations per second → tenths-of-degree per second
-            int angle = (int)((_config.speed / 128.0f) * 3600.0f * t) % 3600;
-            _widget->setRotation(angle);
+        case Move::FeedU: {
+            const float range = (float)(kScreenH + _content_h);
+            posY = (float)kScreenH - fmodf(t * pxPerSec, range);
             break;
         }
-
-        case AnimPreset::Pulse: {
-            uint32_t base  = toLvglScale(_config.scale);
-            int delta      = (int)(amp * sinf(kTwoPi * freq * t));
-            uint32_t scale = std::max((uint32_t)1, (uint32_t)((int)base + delta));
-            lv_image_set_scale(_widget->get(), scale);
-            break;
-        }
-
-        case AnimPreset::Blink: {
-            uint8_t opa = (uint8_t)(127 + 127 * sinf(kTwoPi * freq * t));
-            lv_obj_set_style_opa(_widget->get(), opa, LV_PART_MAIN);
-            break;
-        }
-
-        case AnimPreset::Orbit: {
-            float dx = amp * cosf(kTwoPi * freq * t);
-            float dy = (amp / 2.0f) * sinf(kTwoPi * freq * t);
-            _widget->setPos(bx + (int)dx, by + (int)dy);
-            break;
-        }
-
-        case AnimPreset::Shake: {
-            // High-frequency random-looking jitter using odd harmonics
-            float jitter = (amp / 8.0f) * sinf(kTwoPi * 7.0f * freq * t + 0.3f);
-            jitter += (amp / 12.0f) * sinf(kTwoPi * 13.0f * freq * t);
-            _widget->setPos(bx + (int)jitter, by);
-            break;
-        }
-
-        case AnimPreset::Bob: {
-            float dy = amp * sinf(kTwoPi * (freq * 0.5f) * t);
-            _widget->setPos(bx, by + (int)dy);
-            break;
-        }
-
-        case AnimPreset::Pendulum: {
-            float dx = amp * sinf(kTwoPi * freq * t);
-            _widget->setPos(bx + (int)dx, by);
-            break;
-        }
-
-        case AnimPreset::Heartbeat: {
-            // Double-pulse: two rapid pulses per cycle
-            float phase   = fmodf(freq * t, 1.0f);  // 0..1 per cycle
-            float scale01 = 0.0f;
-            if (phase < 0.12f)
-                scale01 = phase / 0.12f;
-            else if (phase < 0.24f)
-                scale01 = 1.0f - (phase - 0.12f) / 0.12f;
-            else if (phase < 0.36f)
-                scale01 = (phase - 0.24f) / 0.12f;
-            else if (phase < 0.48f)
-                scale01 = 1.0f - (phase - 0.36f) / 0.12f;
-            uint32_t base  = toLvglScale(_config.scale);
-            uint32_t scale = std::max((uint32_t)1, (uint32_t)((int)base + (int)(amp * scale01)));
-            lv_image_set_scale(_widget->get(), scale);
-            break;
-        }
-
-        case AnimPreset::SlideInL:
-        case AnimPreset::SlideInR:
-        case AnimPreset::SlideInT:
-        case AnimPreset::SlideInB: {
-            if (_slide_settled) break;
-
-            float progress = std::min(t / kSlideInTimeSec, 1.0f);
-            // Ease-out cubic: f(t) = 1 - (1-t)^3
-            float eased = 1.0f - powf(1.0f - progress, 3.0f);
-
-            int startX = bx, startY = by;
-            if (_config.preset == AnimPreset::SlideInL)
-                startX = bx - 200;
-            else if (_config.preset == AnimPreset::SlideInR)
-                startX = bx + 200;
-            else if (_config.preset == AnimPreset::SlideInT)
-                startY = by - 180;
-            else if (_config.preset == AnimPreset::SlideInB)
-                startY = by + 180;
-
-            int curX = (int)(startX + (bx - startX) * eased);
-            int curY = (int)(startY + (by - startY) * eased);
-            _widget->setPos(curX, curY);
-
-            if (progress >= 1.0f) _slide_settled = true;
-            break;
-        }
-
-        case AnimPreset::PopIn: {
-            if (_slide_settled) break;
-
-            float progress = std::min(t / kPopInTimeSec, 1.0f);
-            float eased    = 1.0f - powf(1.0f - progress, 3.0f);
-            uint32_t base  = toLvglScale(_config.scale);
-            uint32_t scale = std::max((uint32_t)1, (uint32_t)(base * eased));
-            lv_image_set_scale(_widget->get(), scale);
-
-            if (progress >= 1.0f) _slide_settled = true;
+        case Move::FeedD: {
+            const float range = (float)(kScreenH + _content_h);
+            posY = -(float)_content_h + fmodf(t * pxPerSec, range);
             break;
         }
     }
-}
 
-// ---------------------------------------------------------------------------
-// Helpers
-// ---------------------------------------------------------------------------
+    // ── 2. Re-roll random values once per tick (faster speed → quicker ticks). ─
+    if (rnd) {
+        uint32_t now = _start_ms + elapsedMs;
+        if (now >= _rnd_next_ms) {
+            const float kShakeAmp = 1.4f * kScale;  // px
+            _rnd_blink_on  = rngf() > 0.35f;
+            _rnd_shake_x   = (rngf() * 2.0f - 1.0f) * kShakeAmp;
+            _rnd_shake_y   = (rngf() * 2.0f - 1.0f) * kShakeAmp;
+            _rnd_angle_deg = rngf() * 360.0f;
+            _rnd_scale     = 1.0f + (rngf() * 2.0f - 1.0f) * 0.25f;
+            uint32_t interval = (uint32_t)(150.0f / (f + 0.2f));  // ms
+            if (interval < 30) interval = 30;
+            _rnd_next_ms = now + interval;
+        }
+    }
 
-uint32_t OverlayDisplayDecorator::toLvglScale(uint8_t configScale)
-{
-    if (configScale == 0) return 1;
-    return (uint32_t)((float)configScale / 128.0f * 256.0f);
+    // ── 3. Composable effects: each drives a distinct display property. ─────
+    uint8_t opa     = 255;
+    int32_t angle   = 0;    // 0.1° units for LVGL
+    int32_t scale   = 256;  // 256 = 1.0×
+
+    if (en & kFxBlink) {
+        if (rnd & kFxBlink) {
+            opa = _rnd_blink_on ? 255 : 40;
+        } else {
+            const float freq = f * 0.5f;  // 0–1 Hz around speed 128
+            opa = (uint8_t)(127 + 127 * sinf(kTwoPi * freq * t));
+        }
+    }
+    if (en & kFxShake) {
+        if (rnd & kFxShake) {
+            posX += _rnd_shake_x;
+            posY += _rnd_shake_y;
+        } else {
+            const float amp = 1.4f * kScale;
+            const float w   = kTwoPi * f * 2.0f;  // ~2 Hz at speed 128
+            posX += amp * sinf(w * t);
+            posY += amp * sinf(w * t * 1.3f + 1.0f);
+        }
+    }
+    if (en & kFxRotate) {
+        if (rnd & kFxRotate) {
+            angle = (int32_t)(_rnd_angle_deg * 10.0f);
+        } else {
+            const float degPerSec = f * 90.0f;  // 90°/s at speed 128
+            angle = ((int32_t)(degPerSec * t * 10.0f)) % 3600;
+        }
+    }
+    if (en & kFxScale) {
+        float sc;
+        if (rnd & kFxScale) {
+            sc = _rnd_scale;
+        } else {
+            const float w = kTwoPi * f * 1.0f;  // ~1 Hz pulse
+            sc = 1.0f + 0.22f * sinf(w * t);
+        }
+        scale = (int32_t)(256.0f * sc);
+    }
+
+    // ── 4. Apply. Properties not driven by an enabled effect stay at default. ─
+    _widget->setPos((int)posX, (int)posY);
+    lv_obj_set_style_opa(_widget->get(), opa, LV_PART_MAIN);
+    lv_obj_set_style_transform_rotation(_widget->get(), angle, LV_PART_MAIN);
+    lv_obj_set_style_transform_scale_x(_widget->get(), scale, LV_PART_MAIN);
+    lv_obj_set_style_transform_scale_y(_widget->get(), scale, LV_PART_MAIN);
 }
 
 }  // namespace stackchan::overlay

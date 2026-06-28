@@ -15,42 +15,34 @@
 namespace stackchan::rfid {
 
 /**
- * @brief Result of a successful tag parse.
- *
- * SCT1 (raster): `image` and `config` are populated; `frames` is empty.
- * SCT2 (vector): `frames` and `config` are populated; `image` is empty.
+ * @brief One decoded SCT3 layer: a palette-indexed bitmap plus its display config.
  */
-struct ParsedTag {
-    overlay::OverlayImage  image;   ///< SCT1: palette-indexed bitmap
-    overlay::OverlayConfig config;  ///< Animation / display settings (both formats)
-    std::vector<overlay::RenderedFrame> frames;  ///< SCT2: pre-rendered ARGB8888 frames
+struct TagLayer {
+    overlay::OverlayImage  image;
+    overlay::OverlayConfig config;
 };
 
 /**
- * @brief Parses a raw NTAG215 user-data payload into a ParsedTag.
+ * @brief Result of a successful SCT3 tag parse: 1-3 layers in back-to-front z-order.
+ */
+struct ParsedTag {
+    std::vector<TagLayer> layers;
+};
+
+/**
+ * @brief Parses a raw NTAG user-data payload (SCT3) into a ParsedTag.
  *
- * Platform-independent; no ESP-IDF or LVGL dependencies.
+ * Platform-independent; no ESP-IDF or LVGL dependencies. NDEF-wrapped payloads
+ * (written by third-party apps) are auto-detected and unwrapped.
  */
 class TagParser {
 public:
     /**
-     * @brief Parse raw tag bytes.
-     *
-     * @param data  Pointer to the raw NTAG215 user data (max 504 bytes)
+     * @param data  Pointer to the raw NTAG user data
      * @param len   Number of valid bytes pointed to by @p data
      * @return A ParsedTag on success, std::nullopt on any validation failure
      */
     static std::optional<ParsedTag> parse(const uint8_t* data, size_t len);
-
-private:
-    /// Number of palette bytes for a given pixel format
-    static size_t paletteSize(uint8_t pixelFormat);
-
-    /// Number of pixel data bytes for a given width, height, and pixel format
-    static size_t pixelDataSize(uint8_t w, uint8_t h, uint8_t pixelFormat);
-
-    /// Parse an SCT2 vector payload (magic[3]=='2') and render to frames
-    static std::optional<ParsedTag> parseVector(const uint8_t* payload, size_t payloadLen);
 };
 
 }  // namespace stackchan::rfid

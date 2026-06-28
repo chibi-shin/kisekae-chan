@@ -10,6 +10,7 @@
 #include <assets/assets.h>
 #include <smooth_lvgl.hpp>
 #include <stackchan/stackchan.h>
+#include <stackchan/overlay/rfid_overlay_controller.h>
 #include <apps/common/common.h>
 
 using namespace mooncake;
@@ -38,6 +39,10 @@ void AppAiAgent::onCreate()
 void AppAiAgent::onOpen()
 {
     mclog::tagInfo(getAppInfo().name, "on open");
+
+    // Enable NFC pixel-art tag overlays in the agent face too (shared controller).
+    GetHAL().startRfidService();
+    stackchan::overlay::GetRfidOverlayController().ensureConnected();
 
     // Request to start Xiaozhi service
     // All apps will be uninstall in next mooncake update

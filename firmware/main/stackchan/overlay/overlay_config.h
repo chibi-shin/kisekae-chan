@@ -9,73 +9,63 @@
 namespace stackchan::overlay {
 
 /**
- * @brief Animation preset IDs.
+ * @brief Single travel preset for an SCT3 layer (the `move` byte).
  *
- * IDs 0-15 are reserved for this system.
- * IDs 16-31 are reserved for future extension.
+ * Mutually exclusive — a layer travels in at most one direction. Values match
+ * the SCT3 `move` byte (tag_format.h / sct3_encoder.ts Move).
  */
-enum class AnimPreset : uint8_t {
-    Static    = 0,   ///< No movement; image is displayed at (x, y) without animation
-    Float     = 1,   ///< Gentle vertical sine-wave oscillation
-    Bounce    = 2,   ///< |sin| bounce effect (always moves downward from center)
-    Spin      = 3,   ///< Continuous Z-axis rotation
-    Pulse     = 4,   ///< Scale rhythmically up and down
-    Blink     = 5,   ///< Opacity fades in and out
-    Orbit     = 6,   ///< Elliptical orbit around the configured (x, y) center
-    Shake     = 7,   ///< Rapid X-axis jitter
-    Bob       = 8,   ///< Slow vertical oscillation (half the speed of Float)
-    Pendulum  = 9,   ///< X-axis pendulum swing
-    Heartbeat = 10,  ///< Double-pulse scale effect (like a heartbeat)
-    SlideInL  = 11,  ///< Slide in from the left edge
-    SlideInR  = 12,  ///< Slide in from the right edge
-    SlideInT  = 13,  ///< Slide in from the top edge
-    SlideInB  = 14,  ///< Slide in from the bottom edge
-    PopIn     = 15,  ///< Scale from 0 to full size (ease-out)
+enum class Move : uint8_t {
+    None  = 0,  ///< Static at its origin
+    FeedL = 1,  ///< Continuous scroll to the left  (marquee, wraps across screen)
+    FeedR = 2,  ///< Continuous scroll to the right
+    FeedU = 3,  ///< Continuous scroll upward
+    FeedD = 4,  ///< Continuous scroll downward
 };
 
 /**
- * @brief Lifetime: the caller is responsible for calling requestDestroy() or removeDecorator().
- * Typical use: display while an RFID tag is present.
+ * @brief Composable effect flags (the `fxflags` byte).
+ *
+ * The low nibble enables an effect; the matching high-nibble bit (shifted by
+ * kFxRandomShift) makes it random instead of periodic. Each effect drives a
+ * different display property (opacity / position-offset / angle / scale), so
+ * any combination composes. Values match sct3_encoder.ts FxFlag.
  */
-constexpr uint32_t kLifetimeManaged = 0;
+constexpr uint8_t kFxBlink       = 1 << 0;  ///< opacity in/out
+constexpr uint8_t kFxShake       = 1 << 1;  ///< small position jitter
+constexpr uint8_t kFxRotate      = 1 << 2;  ///< rotation about center
+constexpr uint8_t kFxScale       = 1 << 3;  ///< scale (pulse)
+constexpr uint8_t kFxRandomShift = 4;       ///< low-nibble bit << this = its random flag
 
-/**
- * @brief Lifetime: the decorator lives indefinitely until explicitly removed.
- */
+/// Lifetime: caller manages removal (e.g. display while an RFID tag is present).
+constexpr uint32_t kLifetimeManaged = 0;
+/// Lifetime: lives until explicitly removed.
 constexpr uint32_t kLifetimeForever = 0xFFFFFFFF;
 
 /**
- * @brief Full display configuration for an overlay image.
+ * @brief Display configuration for one SCT3 layer.
+ *
+ * Position is the trimmed bounding-box origin in canvas coordinates (0-63, 0-47);
+ * the renderer multiplies by kScreenScale (5) to place it on the 320×240 screen.
  */
 struct OverlayConfig {
-    /// Animation preset
-    AnimPreset preset = AnimPreset::Static;
+    /// Single travel preset (translation across the screen).
+    Move move = Move::None;
 
-    /// Animation speed (0-255, 128 = 1.0×, 255 ≈ 2.0×, 0 ≈ stop)
+    /// Composable effect flags: low nibble = enable, high nibble = random.
+    uint8_t fxFlags = 0;
+
+    /// Effect speed (0-255, 128 = 1.0×, 0 ≈ stop).
     uint8_t speed = 128;
 
-    /// X offset from screen center in pixels (-128 to +127).
-    /// Positive = right, negative = left.
-    int8_t x = 0;
+    /// Trimmed bbox top-left in canvas coordinates.
+    uint8_t origin_x = 0;
+    uint8_t origin_y = 0;
 
-    /// Y offset from screen center in pixels (-128 to +127).
-    /// Positive = down, negative = up.
-    int8_t y = 0;
+    /// Display lifetime in milliseconds (kLifetimeManaged / kLifetimeForever or real ms).
+    uint32_t lifetimeMs = kLifetimeManaged;
 
-    /// Animation amplitude.
-    /// For position-based animations: pixel range of movement.
-    /// For scale-based animations: LVGL scale variation (256 = 1.0×).
-    uint8_t amplitude = 64;
-
-    /// Base image scale (0-255, 128 = 1.0×, 255 ≈ 2.0×).
-    uint8_t scale = 128;
-
-    /// Layer order: 0 = in front of the face, 1 = behind the face.
-    uint8_t layer = 0;
-
-    /// Display lifetime in milliseconds.
-    /// Use kLifetimeManaged (0) or kLifetimeForever (0xFFFFFFFF) for special behaviors.
-    uint32_t lifetimeMs = kLifetimeForever;
+    /// True if any animation (movement or effect) is active.
+    bool animated() const { return move != Move::None || fxFlags != 0; }
 };
 
 }  // namespace stackchan::overlay
