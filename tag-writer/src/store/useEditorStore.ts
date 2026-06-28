@@ -105,6 +105,10 @@ interface EditorState {
   zoom: number;             // editor cell size in screen px
   setZoom: (z: number) => void;
 
+  /** Optional message embedded in the tag; the AI agent reacts to it on read. */
+  text: string;
+  setText: (t: string) => void;
+
   targetCapacity: number;   // bytes; drives the fit indicator
   setTargetCapacity: (bytes: number) => void;
 
@@ -277,6 +281,9 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   zoom: 5,
   setZoom: (z) => set({ zoom: Math.max(2, Math.min(20, z)) }),
 
+  text: "",
+  setText: (t) => set((s) => ({ text: t, rev: s.rev + 1 })),
+
   targetCapacity: TAG_CAPACITY.NTAG215,
   setTargetCapacity: (bytes) => set({ targetCapacity: bytes }),
 
@@ -291,6 +298,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       layers: s.layers
         .filter((l) => l.visible)
         .map((l) => ({ indexed: l.indexed, move: l.move, fxFlags: l.fxFlags, speed: l.speed })),
+      text: s.text,
       compress: true,
     });
   },

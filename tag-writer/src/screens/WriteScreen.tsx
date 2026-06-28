@@ -25,7 +25,7 @@ import { fxSummary } from "../encoder/sct3_encoder";
 type WriteState = "idle" | "waiting" | "writing" | "done" | "error";
 
 export function WriteScreen() {
-  const { layers, colors, canvasW, canvasH, rev, targetCapacity } = useEditorStore();
+  const { layers, colors, canvasW, canvasH, rev, targetCapacity, text } = useEditorStore();
   const encode = useEditorStore((s) => s.encode);
 
   const result = useMemo(() => {
@@ -126,6 +126,9 @@ export function WriteScreen() {
               </Text>
             ))}
           </View>
+          {text ? (
+            <Text style={styles.msgLine} numberOfLines={2}>💬 {text}</Text>
+          ) : null}
         </View>
       </View>
 
@@ -209,6 +212,7 @@ const styles = StyleSheet.create({
   warn: { color: "#ff8844" },
   layerChips: { flexDirection: "row", flexWrap: "wrap", gap: 6, justifyContent: "center" },
   layerChip: { color: "#9ab", fontSize: 11, fontFamily: "monospace", backgroundColor: "#23263b", borderRadius: 6, paddingHorizontal: 8, paddingVertical: 3 },
+  msgLine: { color: "#cde", fontSize: 12, textAlign: "center", marginTop: 2 },
   barBg: { height: 8, backgroundColor: "#333", borderRadius: 4, overflow: "hidden", marginBottom: 20 },
   barFill: { height: "100%", borderRadius: 4 },
   nfcError: { color: "#ff6644", fontSize: 14, textAlign: "center", marginBottom: 16 },

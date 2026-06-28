@@ -43,6 +43,10 @@ export const SCT3_MAGIC = [0x53, 0x43, 0x54, 0x33] as const; // 'S','C','T','3'
 export const SCT3_HEADER_SIZE = 8;
 export const SCT3_LAYER_SUBHEADER_SIZE = 7;
 export const SCT3_COMPRESSION_FLAG = 0x01;
+export const SCT3_TEXT_FLAG = 0x02; // bit1: body has a trailing UTF-8 text field
+
+/** Hard format ceiling for the text field (1-byte length prefix). */
+export const SCT3_MAX_TEXT_BYTES = 255;
 
 export const CANVAS_W = 64;
 export const CANVAS_H = 48;
@@ -134,6 +138,7 @@ export interface Sct3Input {
   palette: Color[];          // opaque colors, index 1..N (≤15)
   layers: Sct3Layer[];       // up to 3, back-to-front
   compress?: boolean;        // default true
+  text?: string;             // optional UTF-8 message (≤255 bytes), fed to the AI
 }
 
 export interface Sct3LayerInfo {
@@ -154,6 +159,7 @@ export interface Sct3EncodeResult {
   compressed: boolean;
   layers: Sct3LayerInfo[];  // non-empty layers actually written
   paletteLen: number;
+  textBytes: number;        // UTF-8 byte count of the embedded text (0 if none)
 }
 
 // ─── helpers ─────────────────────────────────────────────────────────────────
@@ -161,6 +167,52 @@ export interface Sct3EncodeResult {
 /** 4bpp byte size for w×h pixels. */
 export function packedPixelBytes(w: number, h: number): number {
   return Math.ceil((w * h) / 2);
+}
+
+/** Encode a string to UTF-8 bytes (TextEncoder when available, manual fallback). */
+export function utf8Encode(s: string): Uint8Array {
+  if (typeof TextEncoder !== "undefined") return new TextEncoder().encode(s);
+  const out: number[] = [];
+  for (let i = 0; i < s.length; i++) {
+    let c = s.charCodeAt(i);
+    if (c < 0x80) {
+      out.push(c);
+    } else if (c < 0x800) {
+      out.push(0xc0 | (c >> 6), 0x80 | (c & 0x3f));
+    } else if (c >= 0xd800 && c <= 0xdbff && i + 1 < s.length) {
+      const cp = 0x10000 + ((c - 0xd800) << 10) + (s.charCodeAt(++i) - 0xdc00);
+      out.push(0xf0 | (cp >> 18), 0x80 | ((cp >> 12) & 0x3f), 0x80 | ((cp >> 6) & 0x3f), 0x80 | (cp & 0x3f));
+    } else {
+      out.push(0xe0 | (c >> 12), 0x80 | ((c >> 6) & 0x3f), 0x80 | (c & 0x3f));
+    }
+  }
+  return Uint8Array.from(out);
+}
+
+/** Decode UTF-8 bytes to a string (TextDecoder when available, manual fallback). */
+export function utf8Decode(bytes: Uint8Array): string {
+  if (typeof TextDecoder !== "undefined") return new TextDecoder().decode(bytes);
+  let s = "";
+  for (let i = 0; i < bytes.length; ) {
+    const b = bytes[i++];
+    if (b < 0x80) {
+      s += String.fromCharCode(b);
+    } else if (b < 0xe0) {
+      s += String.fromCharCode(((b & 0x1f) << 6) | (bytes[i++] & 0x3f));
+    } else if (b < 0xf0) {
+      s += String.fromCharCode(((b & 0x0f) << 12) | ((bytes[i++] & 0x3f) << 6) | (bytes[i++] & 0x3f));
+    } else {
+      const cp = ((b & 0x07) << 18) | ((bytes[i++] & 0x3f) << 12) | ((bytes[i++] & 0x3f) << 6) | (bytes[i++] & 0x3f);
+      const u = cp - 0x10000;
+      s += String.fromCharCode(0xd800 + (u >> 10), 0xdc00 + (u & 0x3ff));
+    }
+  }
+  return s;
+}
+
+/** UTF-8 byte length of a string — for the editor's live capacity counter. */
+export function utf8ByteLength(s: string): number {
+  return utf8Encode(s).length;
 }
 
 /**
@@ -232,7 +284,13 @@ export function encodeSct3(input: Sct3Input): Sct3EncodeResult {
     });
   }
 
-  // 2. Build the (uncompressed) body: palette + layers.
+  // 2. Build the (uncompressed) body: palette + layers + optional text.
+  const textBytes = input.text ? utf8Encode(input.text) : new Uint8Array(0);
+  if (textBytes.length > SCT3_MAX_TEXT_BYTES) {
+    throw new Error(`SCT3: text too long (${textBytes.length} > ${SCT3_MAX_TEXT_BYTES} bytes)`);
+  }
+  const hasText = textBytes.length > 0;
+
   const bodyParts: number[] = [];
   bodyParts.push(palette.length & 0xff);
   for (const c of palette) {
@@ -241,6 +299,10 @@ export function encodeSct3(input: Sct3Input): Sct3EncodeResult {
   for (const { info, pixels } of written) {
     bodyParts.push(info.originX, info.originY, info.w, info.h, info.move, info.fxFlags, info.speed);
     for (const p of pixels) bodyParts.push(p);
+  }
+  if (hasText) {
+    bodyParts.push(textBytes.length & 0xff);
+    for (const b of textBytes) bodyParts.push(b);
   }
   const body = Uint8Array.from(bodyParts);
 
@@ -258,7 +320,7 @@ export function encodeSct3(input: Sct3Input): Sct3EncodeResult {
   // 4. Assemble container.
   const binary = new Uint8Array(SCT3_HEADER_SIZE + finalBody.length);
   binary.set(SCT3_MAGIC, 0);
-  binary[4] = compressed ? SCT3_COMPRESSION_FLAG : 0;
+  binary[4] = (compressed ? SCT3_COMPRESSION_FLAG : 0) | (hasText ? SCT3_TEXT_FLAG : 0);
   binary[5] = written.length & 0xff;
   binary[6] = canvasW & 0xff;
   binary[7] = canvasH & 0xff;
@@ -271,6 +333,7 @@ export function encodeSct3(input: Sct3Input): Sct3EncodeResult {
     compressed,
     layers: written.map(w => w.info),
     paletteLen: palette.length,
+    textBytes: textBytes.length,
   };
 }
 
@@ -306,6 +369,7 @@ export interface Sct3Decoded {
   canvasH: number;
   palette: Color[];     // index 0 = transparent placeholder, 1..N = colors
   layers: Sct3DecodedLayer[];
+  text: string;         // embedded UTF-8 message ("" when absent)
 }
 
 export function decodeSct3(binary: Uint8Array): Sct3Decoded {
@@ -352,5 +416,12 @@ export function decodeSct3(binary: Uint8Array): Sct3Decoded {
     layers.push({ originX, originY, w, h, move, fxFlags, speed, pixelBytes: nBytes, indexed });
   }
 
-  return { canvasW, canvasH, palette, layers };
+  let text = "";
+  if (flags & SCT3_TEXT_FLAG) {
+    const textLen = body[off++];
+    text = utf8Decode(body.subarray(off, off + textLen));
+    off += textLen;
+  }
+
+  return { canvasW, canvasH, palette, layers, text };
 }

@@ -6,12 +6,12 @@
  * drawing area more room.
  */
 import React, { useMemo, useRef, useState } from "react";
-import { View, Text, TouchableOpacity, StyleSheet } from "react-native";
+import { View, Text, TextInput, TouchableOpacity, StyleSheet } from "react-native";
 import { useEditorStore } from "../store/useEditorStore";
 import { PixelCanvas } from "../components/PixelCanvas";
 import { PalettePanel } from "../components/PalettePanel";
 import { LayerBar } from "../components/LayerBar";
-import { TAG_CAPACITY } from "../encoder/sct3_encoder";
+import { TAG_CAPACITY, SCT3_MAX_TEXT_BYTES, utf8ByteLength } from "../encoder/sct3_encoder";
 
 export function EditorScreen() {
   const { zoom, setZoom, rev, targetCapacity, setTargetCapacity, tool, setTool, undo, redo, selectedIdx, setSelectedIdx } =
@@ -27,8 +27,14 @@ export function EditorScreen() {
   const isEraser = tool === "pen" && selectedIdx === 0;
   const isPen = tool === "pen" && selectedIdx > 0;
 
+  const text = useEditorStore((s) => s.text);
+  const setText = useEditorStore((s) => s.setText);
+
   const [showPalette, setShowPalette] = useState(true);
   const [showLayers, setShowLayers] = useState(true);
+  const [showText, setShowText] = useState(false);
+
+  const textBytes = utf8ByteLength(text);
 
   // `rev` only bumps on a committed change (stroke end / fill / clear / undo /
   // redo) — i.e. the same moments the undo history records — so the heavy
@@ -82,10 +88,28 @@ export function EditorScreen() {
       <View style={styles.toggleRow}>
         <Toggle label="パレット" on={showPalette} onPress={() => setShowPalette((v) => !v)} />
         <Toggle label="レイヤー" on={showLayers} onPress={() => setShowLayers((v) => !v)} />
+        <Toggle label={text ? "メッセージ●" : "メッセージ"} on={showText} onPress={() => setShowText((v) => !v)} />
       </View>
 
       {showPalette && <PalettePanel />}
       {showLayers && <LayerBar />}
+      {showText && (
+        <View style={styles.textPanel}>
+          <Text style={styles.textLabel}>AIに渡すメッセージ（かざすと喋ります）</Text>
+          <TextInput
+            style={styles.textInput}
+            value={text}
+            onChangeText={setText}
+            placeholder="例: この帽子はサンタ帽。感想求む"
+            placeholderTextColor="#556"
+            multiline
+            maxLength={120}
+          />
+          <Text style={[styles.textCount, textBytes > SCT3_MAX_TEXT_BYTES && styles.fitOver]}>
+            {text.length} 文字 · {textBytes} / {SCT3_MAX_TEXT_BYTES} B（容量はバーで確認）
+          </Text>
+        </View>
+      )}
     </View>
   );
 }
@@ -120,4 +144,8 @@ const styles = StyleSheet.create({
   fitText: { color: "#aaa", fontSize: 11, fontFamily: "monospace" },
   fitOver: { color: "#ff7766", fontWeight: "700" },
   hint: { color: "#667", fontSize: 11, textAlign: "center" },
+  textPanel: { backgroundColor: "#15172a", borderRadius: 8, padding: 10, gap: 6 },
+  textLabel: { color: "#9ab", fontSize: 12 },
+  textInput: { backgroundColor: "#0c0d18", color: "#eee", borderRadius: 6, padding: 8, minHeight: 44, fontSize: 14, textAlignVertical: "top" },
+  textCount: { color: "#778", fontSize: 11, fontFamily: "monospace" },
 });

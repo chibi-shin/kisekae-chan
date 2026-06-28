@@ -18,6 +18,9 @@ import {
   CANVAS_H,
   Sct3Layer,
   Color,
+  SCT3_TEXT_FLAG,
+  SCT3_MAX_TEXT_BYTES,
+  utf8Encode,
 } from "../src/encoder/sct3_encoder";
 
 /** Build an all-transparent full-canvas buffer, then optionally set pixels. */
@@ -133,5 +136,90 @@ describe("SCT3 wire format (C++ parity)", () => {
     expect(packedPixelBytes(1, 1)).toBe(1);
     expect(packedPixelBytes(2, 2)).toBe(2);
     expect(packedPixelBytes(3, 3)).toBe(5);
+  });
+});
+
+describe("SCT3 text field", () => {
+  it("appends [len][utf8] after the last layer and sets the text flag", () => {
+    const indexed = blankCanvas();
+    setPx(indexed, 2, 3, 1);
+    const res = encodeSct3({
+      palette: [{ r: 255, g: 0, b: 0 }],
+      layers: [{ indexed, move: Move.None, fxFlags: 0, speed: 0 }],
+      text: "Hi",
+      compress: false,
+    });
+
+    const expected = Uint8Array.from([
+      0x53, 0x43, 0x54, 0x33, // 'SCT3'
+      SCT3_TEXT_FLAG,         // flags: uncompressed + has-text
+      0x01,                   // layer_count
+      64, 48,                 // canvas_w, canvas_h
+      0x01,                   // pal_len = 1
+      255, 0, 0,              // palette[1]
+      2, 3, 1, 1,             // origin_x, origin_y, w, h
+      0x00,                   // move = none
+      0x00,                   // fxflags
+      0x00,                   // speed
+      0x10,                   // 4bpp pixel
+      0x02,                   // text_len = 2
+      0x48, 0x69,             // 'H', 'i'
+    ]);
+
+    expect(res.compressed).toBe(false);
+    expect(res.textBytes).toBe(2);
+    expect(Array.from(res.binary)).toEqual(Array.from(expected));
+  });
+
+  it("roundtrips a multi-byte UTF-8 message (uncompressed and compressed)", () => {
+    const msg = "この帽子はサンタ帽。感想求む";
+    const indexed = blankCanvas();
+    setPx(indexed, 0, 0, 1);
+    const base = {
+      palette: [{ r: 1, g: 2, b: 3 }] as Color[],
+      layers: [{ indexed, move: Move.None, fxFlags: 0, speed: 0 }] as Sct3Layer[],
+      text: msg,
+    };
+
+    for (const compress of [false, true]) {
+      // make the body big enough to actually deflate when compress=true
+      const big = blankCanvas();
+      for (let y = 5; y < 45; y++) for (let x = 5; x < 60; x++) setPx(big, x, y, 1);
+      const layers = compress
+        ? [{ indexed: big, move: Move.None, fxFlags: 0, speed: 0 }]
+        : base.layers;
+
+      const res = encodeSct3({ ...base, layers, compress });
+      expect(res.textBytes).toBe(utf8Encode(msg).length);
+      const dec = decodeSct3(res.binary);
+      expect(dec.text).toBe(msg);
+    }
+  });
+
+  it("omits the flag and decodes to empty string when there is no text", () => {
+    const indexed = blankCanvas();
+    setPx(indexed, 0, 0, 1);
+    const res = encodeSct3({
+      palette: [{ r: 9, g: 9, b: 9 }],
+      layers: [{ indexed, move: Move.None, fxFlags: 0, speed: 0 }],
+      compress: false,
+    });
+    expect(res.binary[4] & SCT3_TEXT_FLAG).toBe(0);
+    expect(res.textBytes).toBe(0);
+    expect(decodeSct3(res.binary).text).toBe("");
+  });
+
+  it("throws when the text exceeds the 1-byte length prefix", () => {
+    const indexed = blankCanvas();
+    setPx(indexed, 0, 0, 1);
+    const tooLong = "a".repeat(SCT3_MAX_TEXT_BYTES + 1);
+    expect(() =>
+      encodeSct3({
+        palette: [{ r: 0, g: 0, b: 0 }],
+        layers: [{ indexed, move: Move.None, fxFlags: 0, speed: 0 }],
+        text: tooLong,
+        compress: false,
+      })
+    ).toThrow(/text too long/);
   });
 });
