@@ -54,10 +54,11 @@ void RfidOverlayController::ensureConnected()
         mclog::tagInfo(_tag, "spawned {} overlay layer(s)", _decorator_ids.size());
 
         // If the tag carries a message, let the AI agent react to it. This is a
-        // no-op outside AI.Agent mode (no LLM in the Avatar app).
+        // no-op outside AI.Agent mode (no LLM in the Avatar app). Keep the prompt
+        // short: the server treats this via the wake-word "detect" channel, which
+        // rejects long texts.
         if (!pt.text.empty()) {
-            const std::string framed = "NFCタグがかざされました。内容:「" + pt.text +
-                                       "」。これについてスタックチャンとして短く一言反応してください。";
+            const std::string framed = "「" + pt.text + "」に短く反応して";
             mclog::tagInfo(_tag, "tag text -> AI: {}", pt.text);
             hal_bridge::xiaozhi_invoke_text(framed);
         }

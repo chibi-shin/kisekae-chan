@@ -11,7 +11,11 @@ import { useEditorStore } from "../store/useEditorStore";
 import { PixelCanvas } from "../components/PixelCanvas";
 import { PalettePanel } from "../components/PalettePanel";
 import { LayerBar } from "../components/LayerBar";
-import { TAG_CAPACITY, SCT3_MAX_TEXT_BYTES, utf8ByteLength } from "../encoder/sct3_encoder";
+import { TAG_CAPACITY, utf8ByteLength } from "../encoder/sct3_encoder";
+
+// The AI server delivers tag text via the wake-word "detect" channel, which
+// rejects long strings — keep messages short so the device actually replies.
+const MAX_TEXT_CHARS = 30;
 
 export function EditorScreen() {
   const { zoom, setZoom, rev, targetCapacity, setTargetCapacity, tool, setTool, undo, redo, selectedIdx, setSelectedIdx } =
@@ -100,13 +104,12 @@ export function EditorScreen() {
             style={styles.textInput}
             value={text}
             onChangeText={setText}
-            placeholder="例: この帽子はサンタ帽。感想求む"
+            placeholder="例: サンタ帽。感想は？"
             placeholderTextColor="#556"
-            multiline
-            maxLength={120}
+            maxLength={MAX_TEXT_CHARS}
           />
-          <Text style={[styles.textCount, textBytes > SCT3_MAX_TEXT_BYTES && styles.fitOver]}>
-            {text.length} 文字 · {textBytes} / {SCT3_MAX_TEXT_BYTES} B（容量はバーで確認）
+          <Text style={[styles.textCount, text.length >= MAX_TEXT_CHARS && styles.fitOver]}>
+            {text.length} / {MAX_TEXT_CHARS} 文字 · {textBytes} B（AIサーバーの制限のため短め推奨）
           </Text>
         </View>
       )}
