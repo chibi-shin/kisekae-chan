@@ -2,11 +2,16 @@
  * EditorScreen – the SCT3 multi-layer pixel-art editor.
  *
  * The canvas fills the available space (1-finger draw / 2-finger pan, zoom via
- * the toolbar). The palette and layer panels can be collapsed to give the
- * drawing area more room.
+ * the toolbar). The palette / layer / message panels are opened one at a time
+ * from the bottom toggle bar as a floating sheet, and dismissed by tapping the
+ * drawing area or anywhere else outside the sheet — so they're only ever in the
+ * way while you actually need them.
  */
 import React, { useMemo, useRef, useState } from "react";
-import { View, Text, TextInput, TouchableOpacity, StyleSheet } from "react-native";
+import {
+  View, Text, TextInput, TouchableOpacity, TouchableWithoutFeedback,
+  ScrollView, KeyboardAvoidingView, Keyboard, Platform, Dimensions, StyleSheet,
+} from "react-native";
 import { useEditorStore } from "../store/useEditorStore";
 import { PixelCanvas } from "../components/PixelCanvas";
 import { PalettePanel } from "../components/PalettePanel";
@@ -16,6 +21,8 @@ import { TAG_CAPACITY, utf8ByteLength } from "../encoder/sct3_encoder";
 // The AI server delivers tag text via the wake-word "detect" channel, which
 // rejects long strings — keep messages short so the device actually replies.
 const MAX_TEXT_CHARS = 30;
+
+type Panel = "palette" | "layers" | "text";
 
 export function EditorScreen() {
   const { zoom, setZoom, rev, targetCapacity, setTargetCapacity, tool, setTool, undo, redo, selectedIdx, setSelectedIdx } =
@@ -34,9 +41,13 @@ export function EditorScreen() {
   const text = useEditorStore((s) => s.text);
   const setText = useEditorStore((s) => s.setText);
 
-  const [showPalette, setShowPalette] = useState(true);
-  const [showLayers, setShowLayers] = useState(true);
-  const [showText, setShowText] = useState(false);
+  // Only one panel is open at a time; null = everything closed.
+  const [openPanel, setOpenPanel] = useState<Panel | null>(null);
+  const togglePanel = (p: Panel) => setOpenPanel((cur) => (cur === p ? null : p));
+  const closePanel = () => {
+    setOpenPanel(null);
+    Keyboard.dismiss();
+  };
 
   const textBytes = utf8ByteLength(text);
 
@@ -53,67 +64,94 @@ export function EditorScreen() {
   const over = bytes > targetCapacity;
 
   return (
-    <View style={styles.root}>
-      {/* fit indicator (top) */}
-      <View style={styles.fitWrap}>
-        <View style={styles.fitBarBg}>
-          <View style={[styles.fitBarFill, { width: `${(ratio * 100).toFixed(1)}%` as any, backgroundColor: over ? "#ff5544" : ratio > 0.85 ? "#ffaa33" : "#44aa66" }]} />
-        </View>
-        <Text style={[styles.fitText, over && styles.fitOver]}>
-          {over ? "⚠ 容量オーバー " : ""}{bytes} / {targetCapacity} B
-          {result ? `  ·  ${result.layers.length}層${result.compressed ? " · 圧縮" : ""}` : ""}
-        </Text>
-      </View>
-
-      {/* tools: between the fit bar and the canvas */}
-      <View style={styles.toolbar}>
-        <TouchableOpacity style={styles.zoomBtn} onPress={() => setZoom(zoom - 1)}><Text style={styles.zoomText}>−</Text></TouchableOpacity>
-        <Text style={styles.zoomVal}>{zoom}px</Text>
-        <TouchableOpacity style={styles.zoomBtn} onPress={() => setZoom(zoom + 1)}><Text style={styles.zoomText}>＋</Text></TouchableOpacity>
-        <Toggle label="✏️" on={isPen} onPress={() => { setTool("pen"); if (selectedIdx === 0) setSelectedIdx(lastColorIdx.current); }} />
-        <Toggle label="🧹" on={isEraser} onPress={() => { setTool("pen"); setSelectedIdx(0); }} />
-        <Toggle label="🪣" on={tool === "bucket"} onPress={() => setTool("bucket")} />
-        <TouchableOpacity style={[styles.iconBtn, !canUndo && styles.disabled]} disabled={!canUndo} onPress={undo}><Text style={styles.iconText}>↶</Text></TouchableOpacity>
-        <TouchableOpacity style={[styles.iconBtn, !canRedo && styles.disabled]} disabled={!canRedo} onPress={redo}><Text style={styles.iconText}>↷</Text></TouchableOpacity>
-        <View style={{ flex: 1 }} />
-        <TouchableOpacity
-          style={styles.capBtn}
-          onPress={() => setTargetCapacity(targetCapacity === TAG_CAPACITY.NTAG215 ? TAG_CAPACITY.NTAG216 : TAG_CAPACITY.NTAG215)}
-        >
-          <Text style={styles.capText}>{targetCapacity === TAG_CAPACITY.NTAG215 ? "215" : "216"}</Text>
-        </TouchableOpacity>
-      </View>
-
-      {/* canvas fills remaining space */}
-      <PixelCanvas />
-      <Text style={styles.hint}>1本指=描く / 2本指=移動・ピンチでズーム</Text>
-
-      {/* panel open/close toggles, below the canvas */}
-      <View style={styles.toggleRow}>
-        <Toggle label="パレット" on={showPalette} onPress={() => setShowPalette((v) => !v)} />
-        <Toggle label="レイヤー" on={showLayers} onPress={() => setShowLayers((v) => !v)} />
-        <Toggle label={text ? "メッセージ●" : "メッセージ"} on={showText} onPress={() => setShowText((v) => !v)} />
-      </View>
-
-      {showPalette && <PalettePanel />}
-      {showLayers && <LayerBar />}
-      {showText && (
-        <View style={styles.textPanel}>
-          <Text style={styles.textLabel}>AIに渡すメッセージ（かざすと喋ります）</Text>
-          <TextInput
-            style={styles.textInput}
-            value={text}
-            onChangeText={setText}
-            placeholder="例: サンタ帽。感想は？"
-            placeholderTextColor="#556"
-            maxLength={MAX_TEXT_CHARS}
-          />
-          <Text style={[styles.textCount, text.length >= MAX_TEXT_CHARS && styles.fitOver]}>
-            {text.length} / {MAX_TEXT_CHARS} 文字 · {textBytes} B（AIサーバーの制限のため短め推奨）
+    // KeyboardAvoidingView lifts the message sheet above the keyboard so the
+    // text you type stays visible.
+    <KeyboardAvoidingView style={styles.flex} behavior={Platform.OS === "ios" ? "padding" : undefined}>
+      <View style={styles.root}>
+        {/* fit indicator (top) */}
+        <View style={styles.fitWrap}>
+          <View style={styles.fitBarBg}>
+            <View style={[styles.fitBarFill, { width: `${(ratio * 100).toFixed(1)}%` as any, backgroundColor: over ? "#ff5544" : ratio > 0.85 ? "#ffaa33" : "#44aa66" }]} />
+          </View>
+          <Text style={[styles.fitText, over && styles.fitOver]}>
+            {over ? "⚠ 容量オーバー " : ""}{bytes} / {targetCapacity} B
+            {result ? `  ·  ${result.layers.length}層${result.compressed ? " · 圧縮" : ""}` : ""}
           </Text>
         </View>
+
+        {/* tools: between the fit bar and the canvas */}
+        <View style={styles.toolbar}>
+          <TouchableOpacity style={styles.zoomBtn} onPress={() => setZoom(zoom - 1)}><Text style={styles.zoomText}>−</Text></TouchableOpacity>
+          <Text style={styles.zoomVal}>{zoom}px</Text>
+          <TouchableOpacity style={styles.zoomBtn} onPress={() => setZoom(zoom + 1)}><Text style={styles.zoomText}>＋</Text></TouchableOpacity>
+          <Toggle label="✏️" on={isPen} onPress={() => { setTool("pen"); if (selectedIdx === 0) setSelectedIdx(lastColorIdx.current); }} />
+          <Toggle label="🧹" on={isEraser} onPress={() => { setTool("pen"); setSelectedIdx(0); }} />
+          <Toggle label="🪣" on={tool === "bucket"} onPress={() => setTool("bucket")} />
+          <TouchableOpacity style={[styles.iconBtn, !canUndo && styles.disabled]} disabled={!canUndo} onPress={undo}><Text style={styles.iconText}>↶</Text></TouchableOpacity>
+          <TouchableOpacity style={[styles.iconBtn, !canRedo && styles.disabled]} disabled={!canRedo} onPress={redo}><Text style={styles.iconText}>↷</Text></TouchableOpacity>
+          <View style={{ flex: 1 }} />
+          <TouchableOpacity
+            style={styles.capBtn}
+            onPress={() => setTargetCapacity(targetCapacity === TAG_CAPACITY.NTAG215 ? TAG_CAPACITY.NTAG216 : TAG_CAPACITY.NTAG215)}
+          >
+            <Text style={styles.capText}>{targetCapacity === TAG_CAPACITY.NTAG215 ? "215" : "216"}</Text>
+          </TouchableOpacity>
+        </View>
+
+        {/* canvas fills the space above the toggle bar */}
+        <View style={styles.canvasWrap}>
+          <PixelCanvas />
+        </View>
+        <Text style={styles.hint}>1本指=描く / 2本指=移動・ピンチでズーム</Text>
+      </View>
+
+      {/* Dim backdrop: tapping the drawing area (or anywhere outside the sheet)
+          closes the open panel. Only mounted while a panel is open. */}
+      {openPanel && (
+        <TouchableWithoutFeedback onPress={closePanel}>
+          <View style={styles.backdrop} />
+        </TouchableWithoutFeedback>
       )}
-    </View>
+
+      {/* Bottom dock: the open panel as a floating sheet, above the always-
+          visible toggle bar. box-none lets taps fall through the empty gaps. */}
+      <View style={styles.dock} pointerEvents="box-none">
+        {openPanel && (
+          <View style={styles.sheet}>
+            <ScrollView
+              contentContainerStyle={styles.sheetContent}
+              keyboardShouldPersistTaps="handled"
+              showsVerticalScrollIndicator={false}
+            >
+              {openPanel === "palette" && <PalettePanel />}
+              {openPanel === "layers" && <LayerBar />}
+              {openPanel === "text" && (
+                <View style={styles.textPanel}>
+                  <Text style={styles.textLabel}>AIに渡すメッセージ（かざすと喋ります）</Text>
+                  <TextInput
+                    style={styles.textInput}
+                    value={text}
+                    onChangeText={setText}
+                    placeholder="例: サンタ帽。感想は？"
+                    placeholderTextColor="#556"
+                    maxLength={MAX_TEXT_CHARS}
+                  />
+                  <Text style={[styles.textCount, text.length >= MAX_TEXT_CHARS && styles.fitOver]}>
+                    {text.length} / {MAX_TEXT_CHARS} 文字 · {textBytes} B（AIサーバーの制限のため短め推奨）
+                  </Text>
+                </View>
+              )}
+            </ScrollView>
+          </View>
+        )}
+
+        <View style={styles.toggleRow}>
+          <Toggle label="パレット" on={openPanel === "palette"} onPress={() => togglePanel("palette")} />
+          <Toggle label="レイヤー" on={openPanel === "layers"} onPress={() => togglePanel("layers")} />
+          <Toggle label={text ? "メッセージ●" : "メッセージ"} on={openPanel === "text"} onPress={() => togglePanel("text")} />
+        </View>
+      </View>
+    </KeyboardAvoidingView>
   );
 }
 
@@ -126,9 +164,32 @@ function Toggle({ label, on, onPress }: { label: string; on: boolean; onPress: (
 }
 
 const styles = StyleSheet.create({
-  root: { flex: 1, backgroundColor: "#0f0f1a", padding: 10, gap: 8 },
+  flex: { flex: 1 },
+  // paddingBottom reserves room for the docked toggle bar so the canvas isn't
+  // hidden behind it.
+  root: { flex: 1, backgroundColor: "#0f0f1a", padding: 10, paddingBottom: 48, gap: 8 },
+  canvasWrap: { flex: 1, minHeight: 160 },
   toolbar: { flexDirection: "row", alignItems: "center", gap: 6, flexWrap: "wrap" },
+
+  backdrop: { ...StyleSheet.absoluteFillObject, backgroundColor: "#0008" },
+  dock: { position: "absolute", left: 0, right: 0, bottom: 0, paddingHorizontal: 10, paddingBottom: 10, gap: 8 },
+  sheet: {
+    backgroundColor: "#0d0e1a",
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: "#2a2d44",
+    padding: 6,
+    maxHeight: Math.round(Dimensions.get("window").height * 0.5),
+    // float above the canvas
+    elevation: 8,
+    shadowColor: "#000",
+    shadowOpacity: 0.5,
+    shadowRadius: 12,
+    shadowOffset: { width: 0, height: -2 },
+  },
+  sheetContent: { gap: 8, padding: 2 },
   toggleRow: { flexDirection: "row", gap: 8, justifyContent: "center" },
+
   zoomBtn: { backgroundColor: "#2a2a3a", borderRadius: 6, width: 30, height: 30, alignItems: "center", justifyContent: "center" },
   zoomText: { color: "#fff", fontSize: 17, fontWeight: "700" },
   zoomVal: { color: "#ccc", fontFamily: "monospace", width: 42, textAlign: "center" },

@@ -12,7 +12,7 @@
  * so panning/zooming never leaves stray dots behind.
  */
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { View, Image, StyleSheet, Platform, PanResponder } from "react-native";
+import { View, Image, StyleSheet, Platform, PanResponder, Keyboard } from "react-native";
 import { useEditorStore } from "../store/useEditorStore";
 import { indexedToPngDataUri } from "../encoder/png";
 import { FaceGuide } from "./FaceGuide";
@@ -142,6 +142,9 @@ export function PixelCanvas() {
         onStartShouldSetPanResponder: () => true,
         onMoveShouldSetPanResponder: () => true,
         onPanResponderGrant: (evt) => {
+          // Touching the canvas closes the message keyboard if it's open, so the
+          // input can be dismissed by tapping the drawing area too.
+          Keyboard.dismiss();
           // Refresh the viewport origin so move-event coordinates are accurate.
           // The grant event itself may still use the last known origin, but any
           // drag (which is the common case with a stylus) will be correct.
