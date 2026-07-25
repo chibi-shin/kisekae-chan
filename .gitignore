@@ -5,6 +5,12 @@
 *.pem
 *.key
 
+# Server local secrets / runtime / build artifacts (never commit)
+server/genkeys/rsa_keys.yaml
+server/logs/
+server/*.exe
+server/*.exe~
+
 # tag-writer (React Native / Expo)
 tag-writer/node_modules/
 tag-writer/.expo/
