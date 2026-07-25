@@ -1007,6 +1007,16 @@ endmenu
 
 menu "StackChan Extensions"
 
+config STACKCHAN_DISABLE_AUTO_OTA
+    bool "Disable automatic firmware OTA on boot"
+    default y
+    help
+        The AI Agent checks the official OTA server on startup and flashes any
+        newer firmware it finds, which overwrites custom builds on every boot.
+        Enable this to skip the automatic upgrade. Manual updates still work
+        (Setup > About > Update Firmware, or the AI's self.upgrade_firmware
+        tool). Disable to restore stock auto-update behavior.
+
 config RFID_TAG_FEATURE
     bool "Enable RFID Tag Overlay Feature"
     default y

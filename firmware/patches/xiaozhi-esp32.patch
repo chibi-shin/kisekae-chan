@@ -1,71 +1,27 @@
 diff --git a/main/application.cc b/main/application.cc
-index d69d43d..3b6f07e 100644
+index 554e46f..b3e7b3f 100644
 --- a/main/application.cc
 +++ b/main/application.cc
-@@ -610,33 +610,36 @@ void Application::InitializeProtocol() {
- }
+@@ -433,10 +433,19 @@ void Application::CheckNewVersion() {
+         retry_delay = 10; // Reset retry delay
  
- void Application::ShowActivationCode(const std::string& code, const std::string& message) {
--    struct digit_sound {
--        char digit;
--        const std::string_view& sound;
--    };
--    static const std::array<digit_sound, 10> digit_sounds{{
--        digit_sound{'0', Lang::Sounds::OGG_0},
--        digit_sound{'1', Lang::Sounds::OGG_1}, 
--        digit_sound{'2', Lang::Sounds::OGG_2},
--        digit_sound{'3', Lang::Sounds::OGG_3},
--        digit_sound{'4', Lang::Sounds::OGG_4},
--        digit_sound{'5', Lang::Sounds::OGG_5},
--        digit_sound{'6', Lang::Sounds::OGG_6},
--        digit_sound{'7', Lang::Sounds::OGG_7},
--        digit_sound{'8', Lang::Sounds::OGG_8},
--        digit_sound{'9', Lang::Sounds::OGG_9}
--    }};
--
--    // This sentence uses 9KB of SRAM, so we need to wait for it to finish
--    Alert(Lang::Strings::ACTIVATION, message.c_str(), "link", Lang::Sounds::OGG_ACTIVATION);
--
--    for (const auto& digit : code) {
--        auto it = std::find_if(digit_sounds.begin(), digit_sounds.end(),
--            [digit](const digit_sound& ds) { return ds.digit == digit; });
--        if (it != digit_sounds.end()) {
--            audio_service_.PlaySound(it->sound);
--        }
--    }
-+    // struct digit_sound {
-+    //     char digit;
-+    //     const std::string_view& sound;
-+    // };
-+    // static const std::array<digit_sound, 10> digit_sounds{{
-+    //     digit_sound{'0', Lang::Sounds::OGG_0},
-+    //     digit_sound{'1', Lang::Sounds::OGG_1}, 
-+    //     digit_sound{'2', Lang::Sounds::OGG_2},
-+    //     digit_sound{'3', Lang::Sounds::OGG_3},
-+    //     digit_sound{'4', Lang::Sounds::OGG_4},
-+    //     digit_sound{'5', Lang::Sounds::OGG_5},
-+    //     digit_sound{'6', Lang::Sounds::OGG_6},
-+    //     digit_sound{'7', Lang::Sounds::OGG_7},
-+    //     digit_sound{'8', Lang::Sounds::OGG_8},
-+    //     digit_sound{'9', Lang::Sounds::OGG_9}
-+    // }};
-+
-+    // // This sentence uses 9KB of SRAM, so we need to wait for it to finish
-+    // Alert(Lang::Strings::ACTIVATION, message.c_str(), "link", Lang::Sounds::OGG_ACTIVATION);
-+
-+    // for (const auto& digit : code) {
-+    //     auto it = std::find_if(digit_sounds.begin(), digit_sounds.end(),
-+    //         [digit](const digit_sound& ds) { return ds.digit == digit; });
-+    //     if (it != digit_sounds.end()) {
-+    //         audio_service_.PlaySound(it->sound);
-+    //     }
-+    // }
-+
-+    auto display = Board::GetInstance().GetDisplay();
-+    display->SetChatMessage("system", "Please bind and set up in the mobile app.");
- }
+         if (ota_->HasNewVersion()) {
++#ifdef CONFIG_STACKCHAN_DISABLE_AUTO_OTA
++            // Custom build: the official server always has a "newer" version,
++            // which would flash over this firmware on every boot. Skip the
++            // automatic upgrade; manual paths (Setup > About, MCP
++            // self.upgrade_firmware) remain available.
++            ESP_LOGW(TAG, "New firmware %s available, but auto-OTA is disabled (STACKCHAN_DISABLE_AUTO_OTA)",
++                     ota_->GetFirmwareVersion().c_str());
++#else
+             if (UpgradeFirmware(ota_->GetFirmwareUrl(), ota_->GetFirmwareVersion())) {
+                 return; // This line will never be reached after reboot
+             }
+             // If upgrade failed, continue to normal operation
++#endif
+         }
  
- void Application::Alert(const char* status, const char* message, const char* emotion, const std::string_view& sound) {
+         // No new version, mark the current version as valid
 diff --git a/main/assets.cc b/main/assets.cc
 index ad61944..6b84daf 100644
 --- a/main/assets.cc
