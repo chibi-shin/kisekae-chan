@@ -1,3 +1,7 @@
+/*
+ * SPDX-FileCopyrightText: 2026 chibi-shin
+ * SPDX-License-Identifier: MIT
+ */
 /**
  * useEditorStore – state for the SCT3 multi-layer pixel-art editor.
  *

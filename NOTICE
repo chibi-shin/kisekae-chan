@@ -1,0 +1,35 @@
+StackChan — NFC Costume Tag fork
+================================
+
+This repository is a community fork of the official M5Stack StackChan
+open-source project (https://github.com/m5stack/StackChan), licensed under MIT.
+
+Base project
+------------
+  Copyright (c) 2026 M5Stack Technology CO LTD
+  Firmware, mobile app (app/), server (server/), remote controller (remote/),
+  and the StackChan avatar/motion/modifier framework.
+
+Fork additions
+--------------
+  Copyright (c) 2026 chibi-shin  (https://x.com/chibishin5)
+
+  - NFC "costume tag" system: pixel-art costume overlays on the face,
+    palette-driven body-LED effects, and AI reactions — all encoded into a
+    single NTAG215 tag (504 bytes).
+  - SCT3 tag binary format: definition, encoder/decoder, and firmware parser.
+  - tag-writer/ — a React Native (Expo) app to draw pixel art and write tags.
+  - Firmware additions under:
+      firmware/main/stackchan/rfid/         (tag parsing, reader manager)
+      firmware/main/stackchan/overlay/      (on-face overlay rendering)
+      firmware/main/stackchan/modifiers/neon_pattern.h  (LED patterns)
+      firmware/main/hal/hal_rfid.cpp        (NFC reader HAL)
+    plus integration into the avatar / AI-agent apps and the HAL.
+  - A Kconfig option (STACKCHAN_DISABLE_AUTO_OTA) to stop custom builds from
+    being overwritten by the official auto-OTA on boot.
+
+Both the base project and the fork additions are provided under the MIT
+License. See LICENSE for the full text.
+
+If you build something with the tag system, a mention or a hello on X
+(@chibishin5) is always welcome — it is appreciated, not required.

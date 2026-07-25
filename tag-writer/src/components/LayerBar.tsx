@@ -1,3 +1,7 @@
+/*
+ * SPDX-FileCopyrightText: 2026 chibi-shin
+ * SPDX-License-Identifier: MIT
+ */
 /**
  * LayerBar – per-layer controls.
  *

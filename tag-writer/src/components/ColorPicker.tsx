@@ -1,3 +1,7 @@
+/*
+ * SPDX-FileCopyrightText: 2026 chibi-shin
+ * SPDX-License-Identifier: MIT
+ */
 /**
  * ColorPicker – a compact full-color HSV picker shown as a modal when a palette
  * swatch is tapped while already selected.

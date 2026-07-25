@@ -1,3 +1,7 @@
+/*
+ * SPDX-FileCopyrightText: 2026 chibi-shin
+ * SPDX-License-Identifier: MIT
+ */
 /**
  * WriteScreen – review the encoded SCT3 payload and write it to an NFC tag.
  *

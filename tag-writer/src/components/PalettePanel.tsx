@@ -1,3 +1,7 @@
+/*
+ * SPDX-FileCopyrightText: 2026 chibi-shin
+ * SPDX-License-Identifier: MIT
+ */
 /**
  * PalettePanel – the shared palette (up to 15 opaque colors).
  *

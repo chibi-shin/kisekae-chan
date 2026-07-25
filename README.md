@@ -1,5 +1,23 @@
 # StackChan Open-Source
 
+> ### 🏷️ Fork note — NFC Costume Tags for StackChan
+>
+> This is a community fork by **[chibi-shin](https://x.com/chibishin5)** that adds an
+> **NFC "costume tag" system**: draw a pixel-art costume on your phone, write it to a
+> cheap NFC tag, and hold it to StackChan — the art overlays on its face, the body LEDs
+> light up to match, and the AI reacts to a message you embedded. It all fits in a single
+> 504-byte tag, and works offline.
+>
+> - **What's new:** [`tag-writer/`](tag-writer/) (the tag editor app),
+>   [`docs/nfc-tag-system.md`](docs/nfc-tag-system.md) (design write-up & story), and the
+>   RFID / overlay / LED firmware under `firmware/main/stackchan/`.
+> - **License:** MIT, same as upstream (see [`LICENSE`](LICENSE) / [`NOTICE`](NOTICE)).
+>   Use it freely — if you build something with it, a mention or a hello on
+>   **[X @chibishin5](https://x.com/chibishin5)** would make my day. 🙌
+> - Everything below is the original M5Stack README.
+
+----
+
 <img src="https://m5stack-doc.oss-cn-shenzhen.aliyuncs.com/1205/K151_stack_chan_main_pictures_01.webp" width="60%">
 
 Here are StackChan related open-source resources, including source code of the StackChan firmware, remote controller firmware, mobile app (iOS and Android), and server. 

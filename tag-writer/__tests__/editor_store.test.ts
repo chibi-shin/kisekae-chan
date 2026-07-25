@@ -1,3 +1,7 @@
+/*
+ * SPDX-FileCopyrightText: 2026 chibi-shin
+ * SPDX-License-Identifier: MIT
+ */
 /**
  * Editor-store behavior tests: mirror-mode fills and LED color remapping when
  * palette entries are removed.

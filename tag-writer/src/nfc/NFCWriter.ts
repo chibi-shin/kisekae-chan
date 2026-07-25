@@ -1,3 +1,7 @@
+/*
+ * SPDX-FileCopyrightText: 2026 chibi-shin
+ * SPDX-License-Identifier: MIT
+ */
 /**
  * NFCWriter – wraps react-native-nfc-manager for writing SCTagFormat v1 binary
  * to NTAG215 tags.

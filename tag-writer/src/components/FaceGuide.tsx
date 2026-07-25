@@ -1,3 +1,7 @@
+/*
+ * SPDX-FileCopyrightText: 2026 chibi-shin
+ * SPDX-License-Identifier: MIT
+ */
 /**
  * FaceGuide – a faint reference of the StackChan default face, drawn behind the
  * editor canvas so you can see where on the face you are drawing.
