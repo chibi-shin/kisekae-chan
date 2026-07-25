@@ -1,6 +1,6 @@
 # ADR-004: 表示・アニメーション設計
 
-**Status:** Accepted  
+**Status:** Accepted（2026-06-12 にエフェクトモデルを更新、末尾の Addendum 参照）  
 **Date:** 2026-05-17
 
 ---
@@ -79,3 +79,41 @@ lvgl_scale = (uint32_t)((float)config.scale / 128.0f * 256.0f)
 - `_update()` 内でアニメーション計算を完結させることで、Modifier を別途作る必要がない
 - `lv_image_set_scale` / `lv_image_set_rotation` / `lv_obj_set_style_opa` はLVGL 9 APIに対応
 - HeartDecorator 等の既存デコレーターと同じライフサイクルで動作する
+
+---
+
+## Addendum (2026-06-12): SCT3 レイヤーの「移動」と「効果」の分離
+
+当初の単一プリセット（`AnimPreset` 1値）を廃止し、SCT3 レイヤーのアニメを
+**「移動(move)」1つ + 「効果(fxflags)」複数** の合成モデルに変更した。理由は、
+各エフェクトが触る表示プロパティが異なり（位置/不透明度/角度/スケール）、
+そのまま重ね合わせできるため。タグ作成側でも「移動はラジオ・効果はチェックボックス」
+という直感的なUIに対応する。
+
+### ワイヤフォーマット（`tag_format.h` / `sct3_encoder.ts` が単一の真実の源）
+
+レイヤーサブヘッダーを 6→7 バイトに拡張：
+
+```
+[4] move    : 0=なし 1=feedL 2=feedR 3=feedU 4=feedD   （単一選択 = 平行移動）
+[5] fxflags : 下位ニブル=有効ビット / 上位ニブル=ランダムビット
+              bit0 点滅(blink)  bit1 ゆれ(shake)  bit2 回転(rotate)  bit3 拡縮(scale)
+              bit4..7 = 各効果の「ランダム」フラグ（kFxRandomShift=4）
+[6] speed   : 全効果共通の速度（128 = 1.0×）
+```
+
+### 合成と「周期 / ランダム」
+
+`OverlayDisplayDecorator::applyAnimation()` で毎フレーム以下を合成適用する。
+ランダム指定の効果は、速度で決まる間隔ごとに値を再抽選して保持する（xorshift32、
+インスタンスごとにシード）。
+
+| 効果 | 対象プロパティ | 周期(periodic) | ランダム(random) |
+|------|--------------|----------------|------------------|
+| 移動 feed | setPos（基準位置） | 画面全体マーキー（電光掲示板）| ― |
+| 点滅 blink | `lv_obj_set_style_opa` | sin で明滅 | tickごとに点灯/消灯 |
+| ゆれ shake | setPos に加算 | 小振幅 sin の揺らぎ | tickごとに微小ランダム変位 |
+| 回転 rotate | `transform_rotation`（ピボット中央）| 一定速で連続回転 | tickごとにランダム角へ |
+| 拡縮 scale | `transform_scale_x/y`（ピボット中央）| sin で脈動 | tickごとにランダム倍率 |
+
+有効でない効果のプロパティは既定値（opa=255 / angle=0 / scale=256）に戻す。
