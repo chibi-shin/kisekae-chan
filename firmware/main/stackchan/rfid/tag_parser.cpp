@@ -176,6 +176,28 @@ std::optional<ParsedTag> TagParser::parse(const uint8_t* data, size_t len)
         off += textLen;
     }
 
+    // 6. Optional LED-effect block. Length-prefixed so future writers can
+    // append fields without breaking this parser (extras are skipped). A
+    // malformed block degrades to the default twinkle instead of failing the
+    // whole tag — the artwork is still worth showing.
+    if (hdr.flags & kLedFlag) {
+        if (off < bodyLen) {
+            uint8_t ledLen = bodyPtr[off++];
+            if (ledLen >= kLedPayloadBytes && off + ledLen <= bodyLen) {
+                TagLedEffect led;
+                uint8_t pattern = bodyPtr[off];
+                led.pattern     = (pattern <= static_cast<uint8_t>(LedPattern::Off))
+                                      ? static_cast<LedPattern>(pattern)
+                                      : LedPattern::Twinkle;
+                led.speed   = bodyPtr[off + 1];
+                led.color_l = bodyPtr[off + 2];
+                led.color_r = bodyPtr[off + 3];
+                result.led  = led;
+            }
+            off += ledLen;
+        }
+    }
+
     return result;
 }
 

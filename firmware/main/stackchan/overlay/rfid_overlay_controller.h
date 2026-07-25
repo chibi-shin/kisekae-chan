@@ -6,6 +6,10 @@
 #pragma once
 #include <vector>
 
+namespace stackchan {
+class Modifier;
+}
+
 namespace stackchan::overlay {
 
 /**
@@ -25,9 +29,13 @@ public:
 
 private:
     void clearDecorators();
+    /// Remove the neon LED pattern modifier if active; returns true if one was.
+    bool clearLedPattern();
 
     bool _connected = false;
     std::vector<int> _decorator_ids;
+    int _led_modifier_id             = -1;
+    stackchan::Modifier* _led_modifier = nullptr;
 };
 
 RfidOverlayController& GetRfidOverlayController();

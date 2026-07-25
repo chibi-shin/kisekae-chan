@@ -42,6 +42,13 @@ namespace stackchan::rfid {
 //     text (only when flags.bit1 set), AFTER the last layer:
 //       text_len : 1 byte               UTF-8 byte count (0-255)
 //       text     : text_len bytes       UTF-8, not NUL-terminated
+//     led (only when flags.bit2 set), AFTER the text field:
+//       led_len  : 1 byte   payload byte count (currently 4; readers skip extras)
+//       pattern  : 1 byte   LedPattern: 0=twinkle 1=alternate 2=blink 3=static
+//                           4=breath 5=off
+//       speed    : 1 byte   0-255, 128 = 1.0× (same convention as layer speed)
+//       color_l  : 1 byte   left strip:  0=auto, 1..15=palette index, 0xFF=off
+//       color_r  : 1 byte   right strip: same encoding
 //
 // The firmware renders 1 logical pixel = 5 screen pixels (canvas 64×48 →
 // 320×240), placing each layer at (origin_x*5, origin_y*5) from the top-left.
@@ -56,6 +63,23 @@ constexpr uint8_t kMagic3 = '3';  ///< SCT3
 // Flags (header byte 4)
 constexpr uint8_t kCompressionFlag = 0x01;  ///< bit0: body is deflate-compressed
 constexpr uint8_t kTextFlag        = 0x02;  ///< bit1: body has a trailing UTF-8 text field
+constexpr uint8_t kLedFlag         = 0x04;  ///< bit2: body has a trailing LED-effect block
+
+// LED-effect block
+constexpr size_t kLedPayloadBytes  = 4;     ///< pattern + speed + color_l + color_r
+constexpr uint8_t kLedColorAuto    = 0x00;  ///< color byte: firmware picks from palette
+constexpr uint8_t kLedColorOff     = 0xFF;  ///< color byte: that side stays dark
+
+/// Neon-LED pattern ids (the LED block's `pattern` byte). Must match the
+/// tag-writer LedPattern enum.
+enum class LedPattern : uint8_t {
+    Twinkle   = 0,  ///< random palette sparkle (default when block absent)
+    Alternate = 1,  ///< left/right alternate blink — railroad-crossing style
+    Blink     = 2,  ///< both sides blink together
+    Static    = 3,  ///< hold one color per side
+    Breath    = 4,  ///< slow fade in/out
+    Off       = 5,  ///< LEDs stay dark
+};
 
 // Canvas / rendering
 constexpr uint8_t kCanvasMaxW  = 64;

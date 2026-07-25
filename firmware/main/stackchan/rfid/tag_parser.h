@@ -24,11 +24,22 @@ struct TagLayer {
 };
 
 /**
+ * @brief LED-effect settings carried by the tag's optional LED block.
+ */
+struct TagLedEffect {
+    LedPattern pattern = LedPattern::Twinkle;
+    uint8_t speed      = 128;           ///< 0-255, 128 = 1.0×
+    uint8_t color_l    = kLedColorAuto; ///< kLedColorAuto | palette idx 1..15 | kLedColorOff
+    uint8_t color_r    = kLedColorAuto;
+};
+
+/**
  * @brief Result of a successful SCT3 tag parse: 1-3 layers in back-to-front z-order.
  */
 struct ParsedTag {
-    std::vector<TagLayer> layers;
-    std::string           text;  ///< optional UTF-8 message (empty when absent)
+    std::vector<TagLayer>       layers;
+    std::string                 text;  ///< optional UTF-8 message (empty when absent)
+    std::optional<TagLedEffect> led;   ///< optional LED effect (nullopt → default twinkle)
 };
 
 /**
