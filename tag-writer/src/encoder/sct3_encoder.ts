@@ -30,6 +30,15 @@
  *       [6] speed      effect speed (0-255, 128 = 1.0×)
  *       pixels : 4bpp MSB-first, ceil(w*h/2) bytes; high nibble = first pixel.
  *                value 0 = transparent, 1..pal_len = palette color.
+ *     text (only when flags.bit1 set), AFTER the last layer:
+ *       text_len : 1 byte   UTF-8 byte count (0-255)
+ *       text     : text_len bytes
+ *     led (only when flags.bit2 set), AFTER the text field:
+ *       led_len  : 1 byte   payload byte count (currently 4; readers skip extras)
+ *       pattern  : 1 byte   0=twinkle 1=alternate(遮断機) 2=blink 3=static 4=breath 5=off
+ *       speed    : 1 byte   0-255, 128 = 1.0× (same convention as layer speed)
+ *       color_l  : 1 byte   left strip:  0=auto, 1..15=palette index, 0xFF=off
+ *       color_r  : 1 byte   right strip: 0=auto, 1..15=palette index, 0xFF=off
  *
  * The firmware renders 1 logical pixel = 5 screen pixels (canvas 64×48 → 320×240),
  * placing each layer at (origin_x*5, origin_y*5) from the top-left of the screen.
@@ -44,6 +53,7 @@ export const SCT3_HEADER_SIZE = 8;
 export const SCT3_LAYER_SUBHEADER_SIZE = 7;
 export const SCT3_COMPRESSION_FLAG = 0x01;
 export const SCT3_TEXT_FLAG = 0x02; // bit1: body has a trailing UTF-8 text field
+export const SCT3_LED_FLAG = 0x04; // bit2: body has a trailing LED-effect block
 
 /** Hard format ceiling for the text field (1-byte length prefix). */
 export const SCT3_MAX_TEXT_BYTES = 255;
@@ -110,6 +120,61 @@ export function fxSummary(move: number, fxFlags: number): string {
   return parts.length ? parts.join(" + ") : "なし";
 }
 
+/**
+ * Neon-LED patterns (the LED block's `pattern` byte). Drives the 6+6 RGB LEDs
+ * on the robot body while the tag is held. Must match firmware
+ * stackchan::rfid::LedPattern / NeonPatternModifier.
+ */
+export const enum LedPattern {
+  Twinkle   = 0, // random palette sparkle (default when the block is absent)
+  Alternate = 1, // left/right alternate blink — railroad-crossing style
+  Blink     = 2, // both sides blink together
+  Static    = 3, // hold one color per side
+  Breath    = 4, // slow fade in/out
+  Off       = 5, // LEDs stay dark
+}
+
+export const LED_PATTERN_LIST: { id: number; name: string }[] = [
+  { id: LedPattern.Twinkle,   name: "きらめき" },
+  { id: LedPattern.Alternate, name: "交互点滅" },
+  { id: LedPattern.Blink,     name: "同時点滅" },
+  { id: LedPattern.Static,    name: "点灯" },
+  { id: LedPattern.Breath,    name: "ゆっくり明滅" },
+  { id: LedPattern.Off,       name: "消灯" },
+];
+
+/** LED block color-byte specials (values 1..15 are palette indices). */
+export const LED_COLOR_AUTO = 0x00; // firmware picks from the palette
+export const LED_COLOR_OFF = 0xff;  // that side stays dark
+
+/** Byte length of the LED block payload we write (after the length prefix). */
+export const SCT3_LED_PAYLOAD_BYTES = 4;
+
+/** LED-effect settings carried by the tag (absent → firmware default twinkle). */
+export interface Sct3LedEffect {
+  pattern: number; // LedPattern
+  speed: number;   // 0-255, 128 = 1.0×
+  colorL: number;  // LED_COLOR_AUTO | palette index 1..15 | LED_COLOR_OFF
+  colorR: number;
+}
+
+export const DEFAULT_LED_EFFECT: Sct3LedEffect = {
+  pattern: LedPattern.Twinkle,
+  speed: 128,
+  colorL: LED_COLOR_AUTO,
+  colorR: LED_COLOR_AUTO,
+};
+
+/** True when the settings equal the firmware's no-block default behavior. */
+export function isDefaultLedEffect(led: Sct3LedEffect): boolean {
+  return (
+    led.pattern === DEFAULT_LED_EFFECT.pattern &&
+    led.speed === DEFAULT_LED_EFFECT.speed &&
+    led.colorL === DEFAULT_LED_EFFECT.colorL &&
+    led.colorR === DEFAULT_LED_EFFECT.colorR
+  );
+}
+
 /** NTAG user-data capacities (bytes). */
 export const TAG_CAPACITY = {
   NTAG213: 144,
@@ -139,6 +204,7 @@ export interface Sct3Input {
   layers: Sct3Layer[];       // up to 3, back-to-front
   compress?: boolean;        // default true
   text?: string;             // optional UTF-8 message (≤255 bytes), fed to the AI
+  led?: Sct3LedEffect;       // optional LED effect (omitted when default twinkle)
 }
 
 export interface Sct3LayerInfo {
@@ -160,6 +226,7 @@ export interface Sct3EncodeResult {
   layers: Sct3LayerInfo[];  // non-empty layers actually written
   paletteLen: number;
   textBytes: number;        // UTF-8 byte count of the embedded text (0 if none)
+  hasLed: boolean;          // true when an LED-effect block was written
 }
 
 // ─── helpers ─────────────────────────────────────────────────────────────────
@@ -307,6 +374,13 @@ export function encodeSct3(input: Sct3Input): Sct3EncodeResult {
     bodyParts.push(textBytes.length & 0xff);
     for (const b of textBytes) bodyParts.push(b);
   }
+  // Skip the block when it just restates the firmware default (twinkle) — the
+  // absent-block behavior is identical and the tag stays smaller.
+  const led = input.led && !isDefaultLedEffect(input.led) ? input.led : undefined;
+  if (led) {
+    bodyParts.push(SCT3_LED_PAYLOAD_BYTES);
+    bodyParts.push(led.pattern & 0xff, led.speed & 0xff, led.colorL & 0xff, led.colorR & 0xff);
+  }
   const body = Uint8Array.from(bodyParts);
 
   // 3. Optionally deflate the body.
@@ -323,7 +397,10 @@ export function encodeSct3(input: Sct3Input): Sct3EncodeResult {
   // 4. Assemble container.
   const binary = new Uint8Array(SCT3_HEADER_SIZE + finalBody.length);
   binary.set(SCT3_MAGIC, 0);
-  binary[4] = (compressed ? SCT3_COMPRESSION_FLAG : 0) | (hasText ? SCT3_TEXT_FLAG : 0);
+  binary[4] =
+    (compressed ? SCT3_COMPRESSION_FLAG : 0) |
+    (hasText ? SCT3_TEXT_FLAG : 0) |
+    (led ? SCT3_LED_FLAG : 0);
   binary[5] = written.length & 0xff;
   binary[6] = canvasW & 0xff;
   binary[7] = canvasH & 0xff;
@@ -337,6 +414,7 @@ export function encodeSct3(input: Sct3Input): Sct3EncodeResult {
     layers: written.map(w => w.info),
     paletteLen: palette.length,
     textBytes: textBytes.length,
+    hasLed: !!led,
   };
 }
 
@@ -373,6 +451,7 @@ export interface Sct3Decoded {
   palette: Color[];     // index 0 = transparent placeholder, 1..N = colors
   layers: Sct3DecodedLayer[];
   text: string;         // embedded UTF-8 message ("" when absent)
+  led?: Sct3LedEffect;  // LED-effect block (undefined when absent)
 }
 
 /**
@@ -444,5 +523,14 @@ export function decodeSct3(binary: Uint8Array): Sct3Decoded {
     off += textLen;
   }
 
-  return { canvasW, canvasH, palette, layers, text };
+  let led: Sct3LedEffect | undefined;
+  if (flags & SCT3_LED_FLAG) {
+    const ledLen = body[off++];
+    if (ledLen >= SCT3_LED_PAYLOAD_BYTES && off + ledLen <= body.length) {
+      led = { pattern: body[off], speed: body[off + 1], colorL: body[off + 2], colorR: body[off + 3] };
+    }
+    off += ledLen; // tolerate longer payloads from future writers
+  }
+
+  return { canvasW, canvasH, palette, layers, text, led };
 }

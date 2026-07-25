@@ -16,17 +16,20 @@ import { useEditorStore } from "../store/useEditorStore";
 import { PixelCanvas } from "../components/PixelCanvas";
 import { PalettePanel } from "../components/PalettePanel";
 import { LayerBar } from "../components/LayerBar";
-import { TAG_CAPACITY, utf8ByteLength } from "../encoder/sct3_encoder";
+import { LedPanel } from "../components/LedPanel";
+import { TAG_CAPACITY, utf8ByteLength, isDefaultLedEffect } from "../encoder/sct3_encoder";
 
 // The AI server delivers tag text via the wake-word "detect" channel, which
 // rejects long strings — keep messages short so the device actually replies.
 const MAX_TEXT_CHARS = 30;
 
-type Panel = "palette" | "layers" | "text";
+type Panel = "palette" | "layers" | "led" | "text";
 
 export function EditorScreen() {
-  const { zoom, setZoom, rev, targetCapacity, setTargetCapacity, tool, setTool, undo, redo, selectedIdx, setSelectedIdx } =
-    useEditorStore();
+  const {
+    zoom, setZoom, rev, targetCapacity, setTargetCapacity, tool, setTool,
+    mirror, toggleMirror, undo, redo, selectedIdx, setSelectedIdx,
+  } = useEditorStore();
   const encode = useEditorStore((s) => s.encode);
   const canUndo = useEditorStore((s) => s.past.length > 0);
   const canRedo = useEditorStore((s) => s.future.length > 0);
@@ -40,6 +43,7 @@ export function EditorScreen() {
 
   const text = useEditorStore((s) => s.text);
   const setText = useEditorStore((s) => s.setText);
+  const ledCustomized = useEditorStore((s) => !isDefaultLedEffect(s.led));
 
   // Only one panel is open at a time; null = everything closed.
   const [openPanel, setOpenPanel] = useState<Panel | null>(null);
@@ -68,34 +72,39 @@ export function EditorScreen() {
     // text you type stays visible.
     <KeyboardAvoidingView style={styles.flex} behavior={Platform.OS === "ios" ? "padding" : undefined}>
       <View style={styles.root}>
-        {/* fit indicator (top) */}
+        {/* fit indicator (top): bar + byte count, with the capacity target it
+            is measured against on the same row */}
         <View style={styles.fitWrap}>
           <View style={styles.fitBarBg}>
             <View style={[styles.fitBarFill, { width: `${(ratio * 100).toFixed(1)}%` as any, backgroundColor: over ? "#ff5544" : ratio > 0.85 ? "#ffaa33" : "#44aa66" }]} />
           </View>
-          <Text style={[styles.fitText, over && styles.fitOver]}>
-            {over ? "⚠ 容量オーバー " : ""}{bytes} / {targetCapacity} B
-            {result ? `  ·  ${result.layers.length}層${result.compressed ? " · 圧縮" : ""}` : ""}
-          </Text>
+          <View style={styles.fitRow}>
+            <Text style={[styles.fitText, over && styles.fitOver]}>
+              {over ? "⚠ 容量オーバー " : ""}{bytes} / {targetCapacity} B
+              {result ? `  ·  ${result.layers.length}層${result.compressed ? " · 圧縮" : ""}` : ""}
+            </Text>
+            <TouchableOpacity
+              style={styles.capBtn}
+              onPress={() => setTargetCapacity(targetCapacity === TAG_CAPACITY.NTAG215 ? TAG_CAPACITY.NTAG216 : TAG_CAPACITY.NTAG215)}
+            >
+              <Text style={styles.capText}>NTAG{targetCapacity === TAG_CAPACITY.NTAG215 ? "215" : "216"}</Text>
+            </TouchableOpacity>
+          </View>
         </View>
 
-        {/* tools: between the fit bar and the canvas */}
+        {/* tools: [draw tools] | [undo/redo] ... [zoom] */}
         <View style={styles.toolbar}>
-          <TouchableOpacity style={styles.zoomBtn} onPress={() => setZoom(zoom - 1)}><Text style={styles.zoomText}>−</Text></TouchableOpacity>
-          <Text style={styles.zoomVal}>{zoom}px</Text>
-          <TouchableOpacity style={styles.zoomBtn} onPress={() => setZoom(zoom + 1)}><Text style={styles.zoomText}>＋</Text></TouchableOpacity>
-          <Toggle label="✏️" on={isPen} onPress={() => { setTool("pen"); if (selectedIdx === 0) setSelectedIdx(lastColorIdx.current); }} />
-          <Toggle label="🧹" on={isEraser} onPress={() => { setTool("pen"); setSelectedIdx(0); }} />
-          <Toggle label="🪣" on={tool === "bucket"} onPress={() => setTool("bucket")} />
-          <TouchableOpacity style={[styles.iconBtn, !canUndo && styles.disabled]} disabled={!canUndo} onPress={undo}><Text style={styles.iconText}>↶</Text></TouchableOpacity>
-          <TouchableOpacity style={[styles.iconBtn, !canRedo && styles.disabled]} disabled={!canRedo} onPress={redo}><Text style={styles.iconText}>↷</Text></TouchableOpacity>
+          <IconBtn glyph="✏️" on={isPen} onPress={() => { setTool("pen"); if (selectedIdx === 0) setSelectedIdx(lastColorIdx.current); }} />
+          <IconBtn glyph="🧹" on={isEraser} onPress={() => { setTool("pen"); setSelectedIdx(0); }} />
+          <IconBtn glyph="🪣" on={tool === "bucket"} onPress={() => setTool("bucket")} />
+          <IconBtn glyph="🪞" on={mirror} onPress={toggleMirror} />
+          <View style={styles.divider} />
+          <IconBtn glyph="↶" disabled={!canUndo} onPress={undo} />
+          <IconBtn glyph="↷" disabled={!canRedo} onPress={redo} />
           <View style={{ flex: 1 }} />
-          <TouchableOpacity
-            style={styles.capBtn}
-            onPress={() => setTargetCapacity(targetCapacity === TAG_CAPACITY.NTAG215 ? TAG_CAPACITY.NTAG216 : TAG_CAPACITY.NTAG215)}
-          >
-            <Text style={styles.capText}>{targetCapacity === TAG_CAPACITY.NTAG215 ? "215" : "216"}</Text>
-          </TouchableOpacity>
+          <IconBtn glyph="−" onPress={() => setZoom(zoom - 1)} />
+          <Text style={styles.zoomVal}>{zoom}px</Text>
+          <IconBtn glyph="＋" onPress={() => setZoom(zoom + 1)} />
         </View>
 
         {/* canvas fills the space above the toggle bar */}
@@ -125,6 +134,7 @@ export function EditorScreen() {
             >
               {openPanel === "palette" && <PalettePanel />}
               {openPanel === "layers" && <LayerBar />}
+              {openPanel === "led" && <LedPanel />}
               {openPanel === "text" && (
                 <View style={styles.textPanel}>
                   <Text style={styles.textLabel}>AIに渡すメッセージ（かざすと喋ります）</Text>
@@ -148,10 +158,25 @@ export function EditorScreen() {
         <View style={styles.toggleRow}>
           <Toggle label="パレット" on={openPanel === "palette"} onPress={() => togglePanel("palette")} />
           <Toggle label="レイヤー" on={openPanel === "layers"} onPress={() => togglePanel("layers")} />
+          <Toggle label={ledCustomized ? "LED●" : "LED"} on={openPanel === "led"} onPress={() => togglePanel("led")} />
           <Toggle label={text ? "メッセージ●" : "メッセージ"} on={openPanel === "text"} onPress={() => togglePanel("text")} />
         </View>
       </View>
     </KeyboardAvoidingView>
+  );
+}
+
+/** Square toolbar button. Same visual language as the bottom chips: quiet
+ * surface at rest, accent border + tinted fill when active. */
+function IconBtn({ glyph, on, disabled, onPress }: { glyph: string; on?: boolean; disabled?: boolean; onPress: () => void }) {
+  return (
+    <TouchableOpacity
+      style={[styles.iconBtn, on && styles.iconBtnOn, disabled && styles.disabled]}
+      disabled={disabled}
+      onPress={onPress}
+    >
+      <Text style={styles.iconText}>{glyph}</Text>
+    </TouchableOpacity>
   );
 }
 
@@ -190,19 +215,31 @@ const styles = StyleSheet.create({
   sheetContent: { gap: 8, padding: 2 },
   toggleRow: { flexDirection: "row", gap: 8, justifyContent: "center" },
 
-  zoomBtn: { backgroundColor: "#2a2a3a", borderRadius: 6, width: 30, height: 30, alignItems: "center", justifyContent: "center" },
-  zoomText: { color: "#fff", fontSize: 17, fontWeight: "700" },
-  zoomVal: { color: "#ccc", fontFamily: "monospace", width: 42, textAlign: "center" },
-  iconBtn: { backgroundColor: "#2a2a3a", borderRadius: 6, width: 30, height: 30, alignItems: "center", justifyContent: "center" },
+  // Single button primitive: 34×34, radius 8, quiet surface; active state is
+  // the shared accent border + tinted fill used across every panel.
+  iconBtn: {
+    backgroundColor: "#23263b", borderRadius: 8, width: 34, height: 34,
+    alignItems: "center", justifyContent: "center", borderWidth: 1, borderColor: "transparent",
+  },
+  iconBtnOn: { borderColor: "#4466cc", backgroundColor: "#1f2742" },
   iconText: { color: "#cde", fontSize: 16 },
+  divider: { width: 1, height: 22, backgroundColor: "#2a2d44", marginHorizontal: 2 },
+  zoomVal: { color: "#9ab", fontSize: 12, fontFamily: "monospace", width: 40, textAlign: "center" },
   disabled: { opacity: 0.35 },
-  toggle: { backgroundColor: "#23263b", borderRadius: 8, paddingHorizontal: 10, paddingVertical: 6, borderWidth: 1, borderColor: "transparent" },
-  toggleOn: { borderColor: "#4466cc" },
-  toggleText: { color: "#889", fontSize: 12 },
-  toggleTextOn: { color: "#bcd" },
-  capBtn: { backgroundColor: "#23263b", borderRadius: 8, paddingHorizontal: 10, paddingVertical: 6 },
-  capText: { color: "#9cf", fontSize: 12, fontFamily: "monospace" },
+  toggle: {
+    backgroundColor: "#23263b", borderRadius: 8, paddingHorizontal: 12, paddingVertical: 8,
+    borderWidth: 1, borderColor: "transparent",
+  },
+  toggleOn: { borderColor: "#4466cc", backgroundColor: "#1f2742" },
+  toggleText: { color: "#99a", fontSize: 12 },
+  toggleTextOn: { color: "#dde", fontWeight: "600" },
+  capBtn: {
+    backgroundColor: "#23263b", borderRadius: 8, paddingHorizontal: 10, paddingVertical: 4,
+    borderWidth: 1, borderColor: "transparent",
+  },
+  capText: { color: "#9cf", fontSize: 11, fontFamily: "monospace" },
   fitWrap: { gap: 4 },
+  fitRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between" },
   fitBarBg: { height: 7, backgroundColor: "#333", borderRadius: 4, overflow: "hidden" },
   fitBarFill: { height: "100%", borderRadius: 4 },
   fitText: { color: "#aaa", fontSize: 11, fontFamily: "monospace" },

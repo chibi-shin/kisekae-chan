@@ -20,6 +20,11 @@ import {
   Color,
   SCT3_TEXT_FLAG,
   SCT3_MAX_TEXT_BYTES,
+  SCT3_LED_FLAG,
+  LedPattern,
+  LED_COLOR_AUTO,
+  LED_COLOR_OFF,
+  DEFAULT_LED_EFFECT,
   utf8Encode,
   expandToCanvas,
 } from "../src/encoder/sct3_encoder";
@@ -223,6 +228,69 @@ describe("SCT3 text field", () => {
     const dec = decodeSct3(res.binary);
     const restored = expandToCanvas(dec.layers[0], dec.canvasW, dec.canvasH);
     expect(Array.from(restored)).toEqual(Array.from(a));
+  });
+
+  it("appends [len=4][pattern][speed][colorL][colorR] after the text and sets the LED flag", () => {
+    const indexed = blankCanvas();
+    setPx(indexed, 2, 3, 1);
+    const res = encodeSct3({
+      palette: [{ r: 255, g: 0, b: 0 }],
+      layers: [{ indexed, move: Move.None, fxFlags: 0, speed: 0 }],
+      text: "Hi",
+      led: { pattern: LedPattern.Alternate, speed: 160, colorL: 1, colorR: LED_COLOR_OFF },
+      compress: false,
+    });
+
+    const expected = Uint8Array.from([
+      0x53, 0x43, 0x54, 0x33,          // 'SCT3'
+      SCT3_TEXT_FLAG | SCT3_LED_FLAG,  // flags: uncompressed + text + led
+      0x01,                            // layer_count
+      64, 48,                          // canvas_w, canvas_h
+      0x01,                            // pal_len = 1
+      255, 0, 0,                       // palette[1]
+      2, 3, 1, 1,                      // origin_x, origin_y, w, h
+      0x00, 0x00, 0x00,                // move, fxflags, speed
+      0x10,                            // 4bpp pixel
+      0x02, 0x48, 0x69,                // text: len=2, 'H', 'i'
+      0x04,                            // led_len = 4
+      0x01,                            // pattern = alternate
+      160,                             // speed
+      0x01,                            // color_l = palette index 1
+      0xff,                            // color_r = off
+    ]);
+
+    expect(Array.from(res.binary)).toEqual(Array.from(expected));
+    expect(res.hasLed).toBe(true);
+  });
+
+  it("roundtrips the LED block (compressed) and works without a text field", () => {
+    const big = blankCanvas();
+    for (let y = 5; y < 45; y++) for (let x = 5; x < 60; x++) setPx(big, x, y, 1);
+    const led = { pattern: LedPattern.Breath, speed: 64, colorL: LED_COLOR_AUTO, colorR: 3 };
+    const res = encodeSct3({
+      palette: [{ r: 1, g: 2, b: 3 }, { r: 4, g: 5, b: 6 }, { r: 7, g: 8, b: 9 }],
+      layers: [{ indexed: big, move: Move.None, fxFlags: 0, speed: 0 }],
+      led,
+      compress: true,
+    });
+    expect(res.compressed).toBe(true);
+    const dec = decodeSct3(res.binary);
+    expect(dec.text).toBe("");
+    expect(dec.led).toEqual(led);
+  });
+
+  it("omits the LED block when the settings equal the firmware default", () => {
+    const indexed = blankCanvas();
+    setPx(indexed, 0, 0, 1);
+    const res = encodeSct3({
+      palette: [{ r: 9, g: 9, b: 9 }],
+      layers: [{ indexed, move: Move.None, fxFlags: 0, speed: 0 }],
+      led: { ...DEFAULT_LED_EFFECT },
+      compress: false,
+    });
+    expect(res.binary[4] & SCT3_LED_FLAG).toBe(0);
+    expect(res.hasLed).toBe(false);
+    expect(decodeSct3(res.binary).led).toBeUndefined();
   });
 
   it("throws when the text exceeds the 1-byte length prefix", () => {

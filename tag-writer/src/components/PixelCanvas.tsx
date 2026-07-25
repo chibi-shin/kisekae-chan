@@ -20,7 +20,7 @@ import { FaceGuide } from "./FaceGuide";
 const DIM_OPACITY = 0.28;
 
 export function PixelCanvas() {
-  const { canvasW, canvasH, layers, activeLayer, colors, zoom, tool, selectedIdx, applyStroke, bucketFill, setZoom } =
+  const { canvasW, canvasH, layers, activeLayer, colors, zoom, tool, selectedIdx, mirror, applyStroke, bucketFill, setZoom } =
     useEditorStore();
   const cell = zoom;
   const boardW = canvasW * cell;
@@ -46,11 +46,13 @@ export function PixelCanvas() {
   const cellRef = useRef(cell);
   const toolRef = useRef(tool);
   const selRef = useRef(selectedIdx);
+  const mirrorRef = useRef(mirror);
   const dimsRef = useRef({ w: canvasW, h: canvasH });
   const gestureActive = useRef(false);
   cellRef.current = cell;
   toolRef.current = tool;
   selRef.current = selectedIdx;
+  mirrorRef.current = mirror;
   dimsRef.current = { w: canvasW, h: canvasH };
 
   const measure = () => {
@@ -84,23 +86,51 @@ export function PixelCanvas() {
 
   // Live stroke: painted cells accumulate here (cheap overlay) during a pen
   // stroke; committed to the store in one shot on release. This avoids
-  // regenerating the layer PNG on every move (the main source of lag).
+  // regenerating the layer PNG on every paint event (the main source of lag).
   const [strokeCells, setStrokeCells] = useState<number[]>([]);
   const strokeSet = useRef<Set<number>>(new Set());
   const clearToken = useRef(0); // invalidates pending overlay clears
+  const lastCell = useRef<{ bx: number; by: number } | null>(null);
 
-  const addCell = (bx: number, by: number) => {
+  const addCell = (bx: number, by: number, out: number[]) => {
     const { w, h } = dimsRef.current;
     if (bx < 0 || by < 0 || bx >= w || by >= h) return;
-    const p = by * w + bx;
-    if (strokeSet.current.has(p)) return;
-    strokeSet.current.add(p);
-    setStrokeCells(Array.from(strokeSet.current));
+    const push = (p: number) => {
+      if (strokeSet.current.has(p)) return;
+      strokeSet.current.add(p);
+      out.push(p);
+    };
+    push(by * w + bx);
+    if (mirrorRef.current) push(by * w + (w - 1 - bx));
+  };
+
+  /** Paint toward (bx,by), Bresenham-interpolating from the previous point so
+   * fast finger moves leave a continuous line instead of scattered dots. */
+  const paintTo = (bx: number, by: number) => {
+    const added: number[] = [];
+    const from = lastCell.current;
+    if (from && (from.bx !== bx || from.by !== by)) {
+      let { bx: x, by: y } = from;
+      const dx = Math.abs(bx - x), sx = x < bx ? 1 : -1;
+      const dy = -Math.abs(by - y), sy = y < by ? 1 : -1;
+      let err = dx + dy;
+      while (x !== bx || y !== by) {
+        const e2 = 2 * err;
+        if (e2 >= dy) { err += dy; x += sx; }
+        if (e2 <= dx) { err += dx; y += sy; }
+        addCell(x, y, added);
+      }
+    } else {
+      addCell(bx, by, added);
+    }
+    lastCell.current = { bx, by };
+    if (added.length > 0) setStrokeCells((prev) => [...prev, ...added]);
   };
 
   /** Throw away the in-progress stroke without committing (used when a 2nd
    * finger lands so the gesture becomes a pan/pinch instead of a draw). */
   const discardStroke = () => {
+    lastCell.current = null;
     if (strokeSet.current.size === 0 && strokeCells.length === 0) return;
     strokeSet.current = new Set();
     clearToken.current++;
@@ -108,6 +138,7 @@ export function PixelCanvas() {
   };
 
   const commitStroke = () => {
+    lastCell.current = null;
     if (strokeSet.current.size === 0) return;
     const v = selRef.current;
     const { w } = dimsRef.current;
@@ -163,7 +194,8 @@ export function PixelCanvas() {
             gesture.current.mode = "draw";
             strokeSet.current = new Set();
             clearToken.current++;
-            addCell(bx, by);
+            lastCell.current = null;
+            paintTo(bx, by);
           }
         },
         onPanResponderMove: (evt) => {
@@ -199,7 +231,7 @@ export function PixelCanvas() {
             pinch.current.lastCy = c.y;
           } else if (gesture.current.mode === "draw") {
             const { bx, by } = cellAt(evt.nativeEvent.pageX, evt.nativeEvent.pageY);
-            addCell(bx, by);
+            paintTo(bx, by);
           }
         },
         onPanResponderRelease: () => {
@@ -248,30 +280,34 @@ export function PixelCanvas() {
         ))}
         {strokeCells.length > 0 && (
           <View pointerEvents="none" style={StyleSheet.absoluteFill}>
-            {strokeCells.map((p) => {
-              const x = p % canvasW;
-              const y = Math.floor(p / canvasW);
-              return (
-                <View
-                  key={p}
-                  style={{
-                    position: "absolute",
-                    left: x * cell,
-                    top: y * cell,
-                    width: cell,
-                    height: cell,
-                    backgroundColor: liveColor,
-                  }}
-                />
-              );
-            })}
+            {strokeCells.map((p) => (
+              <StrokeDot key={p} x={p % canvasW} y={Math.floor(p / canvasW)} cell={cell} color={liveColor} />
+            ))}
           </View>
         )}
         <Grid w={boardW} h={boardH} cell={cell} cols={canvasW} rows={canvasH} />
+        {mirror && (
+          <View
+            pointerEvents="none"
+            style={{ position: "absolute", left: boardW / 2 - 1, top: 0, width: 2, height: boardH, backgroundColor: "#4466cc66" }}
+          />
+        )}
       </View>
     </View>
   );
 }
+
+/** One live-stroke cell. Memoized: strokeCells only ever appends during a
+ * stroke, so existing dots skip re-rendering on every paint event. */
+const StrokeDot = React.memo(function StrokeDot({
+  x, y, cell, color,
+}: { x: number; y: number; cell: number; color: string }) {
+  return (
+    <View
+      style={{ position: "absolute", left: x * cell, top: y * cell, width: cell, height: cell, backgroundColor: color }}
+    />
+  );
+});
 
 interface LayerImageProps {
   indexed: Uint8Array;

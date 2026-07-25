@@ -10,6 +10,9 @@ import {
   expandToCanvas,
   Sct3EncodeResult,
   Sct3Decoded,
+  Sct3LedEffect,
+  DEFAULT_LED_EFFECT,
+  LED_COLOR_AUTO,
   Move,
   FX_RANDOM_SHIFT,
   Color,
@@ -98,6 +101,10 @@ interface EditorState {
   tool: Tool;
   setTool: (t: Tool) => void;
 
+  /** Mirror mode: strokes/fills are reflected across the vertical center line. */
+  mirror: boolean;
+  toggleMirror: () => void;
+
   // ── undo / redo ─────────────────────────────────────────────────────────
   past: EditorLayer[][];
   future: EditorLayer[][];
@@ -110,6 +117,10 @@ interface EditorState {
   /** Optional message embedded in the tag; the AI agent reacts to it on read. */
   text: string;
   setText: (t: string) => void;
+
+  /** Body-LED effect written to the tag (default twinkle → block omitted). */
+  led: Sct3LedEffect;
+  setLed: (patch: Partial<Sct3LedEffect>) => void;
 
   /** Replace the whole editor with a tag decoded from NFC (clears undo history). */
   loadDecoded: (dec: Sct3Decoded) => void;
@@ -156,7 +167,11 @@ export const useEditorStore = create<EditorState>((set, get) => ({
         return { ...l, indexed: next };
       });
       const selectedIdx = Math.min(s.selectedIdx, colors.length);
-      return { colors, layers, selectedIdx, rev: s.rev + 1 };
+      // LED color picks reference palette indices too: drop → auto, shift down.
+      const remapLed = (v: number) =>
+        v >= 1 && v <= MAX_PALETTE ? (v === idx ? LED_COLOR_AUTO : v > idx ? v - 1 : v) : v;
+      const led = { ...s.led, colorL: remapLed(s.led.colorL), colorR: remapLed(s.led.colorR) };
+      return { colors, layers, selectedIdx, led, rev: s.rev + 1 };
     }),
 
   layers: [makeLayer("レイヤー1"), makeLayer("レイヤー2"), makeLayer("レイヤー3")],
@@ -234,22 +249,32 @@ export const useEditorStore = create<EditorState>((set, get) => ({
       if (x < 0 || y < 0 || x >= w || y >= h) return s;
       const layer = s.layers[s.activeLayer];
       if (!layer.visible) return s;
-      const target = layer.indexed[y * w + x];
       const repl = s.selectedIdx;
-      if (target === repl) return s; // no-op
+
+      const next = new Uint8Array(layer.indexed);
+      const fillAt = (sx: number, sy: number) => {
+        const target = next[sy * w + sx];
+        if (target === repl) return false; // no-op
+        const stack: number[] = [sx, sy]; // flat [x0,y0, x1,y1, ...]
+        while (stack.length) {
+          const cy = stack.pop()!;
+          const cx = stack.pop()!;
+          if (cx < 0 || cy < 0 || cx >= w || cy >= h) continue;
+          const idx = cy * w + cx;
+          if (next[idx] !== target) continue;
+          next[idx] = repl;
+          stack.push(cx + 1, cy, cx - 1, cy, cx, cy + 1, cx, cy - 1);
+        }
+        return true;
+      };
+
+      let changed = fillAt(x, y);
+      // Mirror mode: also fill the reflected region (same undo entry). Runs on
+      // the already-filled buffer, so overlapping regions fill exactly once.
+      if (s.mirror) changed = fillAt(w - 1 - x, y) || changed;
+      if (!changed) return s;
 
       const snapshot = cloneLayers(s.layers); // pre-fill state for undo
-      const next = new Uint8Array(layer.indexed);
-      const stack: number[] = [x, y]; // flat [x0,y0, x1,y1, ...]
-      while (stack.length) {
-        const cy = stack.pop()!;
-        const cx = stack.pop()!;
-        if (cx < 0 || cy < 0 || cx >= w || cy >= h) continue;
-        const idx = cy * w + cx;
-        if (next[idx] !== target) continue;
-        next[idx] = repl;
-        stack.push(cx + 1, cy, cx - 1, cy, cx, cy + 1, cx, cy - 1);
-      }
       const layers = [...s.layers];
       layers[s.activeLayer] = { ...layer, indexed: next };
       return { layers, rev: s.rev + 1, past: pushHistory(s.past, snapshot), future: [] };
@@ -257,6 +282,9 @@ export const useEditorStore = create<EditorState>((set, get) => ({
 
   tool: "pen",
   setTool: (t) => set({ tool: t }),
+
+  mirror: false,
+  toggleMirror: () => set((s) => ({ mirror: !s.mirror })),
 
   past: [],
   future: [],
@@ -289,6 +317,9 @@ export const useEditorStore = create<EditorState>((set, get) => ({
   text: "",
   setText: (t) => set((s) => ({ text: t, rev: s.rev + 1 })),
 
+  led: { ...DEFAULT_LED_EFFECT },
+  setLed: (patch) => set((s) => ({ led: { ...s.led, ...patch }, rev: s.rev + 1 })),
+
   loadDecoded: (dec) =>
     set((s) => {
       const canvasW = dec.canvasW || CANVAS_W;
@@ -312,6 +343,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
         layers,
         activeLayer: 0,
         text: dec.text ?? "",
+        led: dec.led ? { ...dec.led } : { ...DEFAULT_LED_EFFECT },
         past: [],
         future: [],
         rev: s.rev + 1,
@@ -333,6 +365,7 @@ export const useEditorStore = create<EditorState>((set, get) => ({
         .filter((l) => l.visible)
         .map((l) => ({ indexed: l.indexed, move: l.move, fxFlags: l.fxFlags, speed: l.speed })),
       text: s.text,
+      led: s.led,
       compress: true,
     });
   },
