@@ -1,22 +1,47 @@
+# Kisekae-chan — hold up a tag to transform, hand it over to connect
+
+*Draw your own pixel-art costume on your phone, write it to a cheap NFC tag, and hold it to StackChan — the art overlays on its face, the body LEDs light up to match, and the AI reacts to a line you embedded. It all fits in a single **504-byte** tag, and works offline.*
+
+![Costumed StackChan next to a handful of NFC tags](docs/images/01-cover.png)
+
+> A community fork of the official M5Stack **StackChan** that adds an **NFC "costume tag"** system. Everything you make lives on one physical tag you can draw, write, and **hand to a friend** — turning StackChan into a little way to communicate.
+
+**▶ Demo video:** https://www.youtube.com/watch?v=PT2jmLzRqRU
+
+## What it does
+
+Hold up one tag and three things happen at once:
+
+1. **Costume** — the tag's pixel art (up to 3 layers) overlays on the face, with per-layer animation.
+2. **LED show** — the 12 body RGB LEDs light up in the tag's palette (6 patterns: sparkle / alternating / blink / steady / breathe / off).
+3. **AI reaction** — a short line written on the tag is spoken back by the AI agent.
+
+Take the tag away and it's back to normal. Steps 1–2 work fully offline (only the AI reaction needs a connection). And because a tag is physical, you can hand it to a friend and transform *their* StackChan into your design.
+
+## What's in this fork
+
+| Path | What it is |
+|---|---|
+| [`tag-writer/`](tag-writer/) | React Native (Expo) app — draw pixel art and write it to a tag |
+| [`firmware/main/stackchan/`](firmware/main/stackchan/) | Tag parsing (`rfid/`), on-face overlay (`overlay/`), LED patterns (`modifiers/neon_pattern.h`) |
+| [`docs/nfc-tag-system.md`](docs/nfc-tag-system.md) | Design write-up: the 504-byte format, LED design, war stories (日本語) |
+| [`docs/hackster-submission-en.md`](docs/hackster-submission-en.md) | Project write-up (English) |
+
+**Hardware:** a stock **M5Stack StackChan** kit (CoreS3 / ESP32-S3) + off-the-shelf **NTAG215** tags + an NFC-capable phone to author them. No extra electronics.
+
+**Build:** fetch deps (`python firmware/fetch_repos.py`) → `idf.py build flash` (ESP-IDF v5.5). See the write-ups above for details.
+
+## License & credit
+
+MIT, same as upstream (see [`LICENSE`](LICENSE) / [`NOTICE`](NOTICE)). Base project © M5Stack Technology CO LTD; costume-tag additions © [chibi-shin](https://x.com/chibishin5). Use it freely — if you build something with it, a mention or a hello on **[X @chibishin5](https://x.com/chibishin5)** would make my day. 🙌
+
+---
+
+<!-- ============================================================= -->
+<!--        Below is the original M5Stack StackChan README         -->
+<!-- ============================================================= -->
+
 # StackChan Open-Source
-
-> ### 🏷️ Fork note — NFC Costume Tags for StackChan
->
-> This is a community fork by **[chibi-shin](https://x.com/chibishin5)** that adds an
-> **NFC "costume tag" system**: draw a pixel-art costume on your phone, write it to a
-> cheap NFC tag, and hold it to StackChan — the art overlays on its face, the body LEDs
-> light up to match, and the AI reacts to a message you embedded. It all fits in a single
-> 504-byte tag, and works offline.
->
-> - **What's new:** [`tag-writer/`](tag-writer/) (the tag editor app),
->   [`docs/nfc-tag-system.md`](docs/nfc-tag-system.md) (design write-up & story), and the
->   RFID / overlay / LED firmware under `firmware/main/stackchan/`.
-> - **License:** MIT, same as upstream (see [`LICENSE`](LICENSE) / [`NOTICE`](NOTICE)).
->   Use it freely — if you build something with it, a mention or a hello on
->   **[X @chibishin5](https://x.com/chibishin5)** would make my day. 🙌
-> - Everything below is the original M5Stack README.
-
-----
 
 <img src="https://m5stack-doc.oss-cn-shenzhen.aliyuncs.com/1205/K151_stack_chan_main_pictures_01.webp" width="60%">
 
