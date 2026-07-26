@@ -36,6 +36,12 @@ Take the tag away and it's back to normal. Steps 1 and 2 work fully offline (onl
 
 Because a tag can be physically handed over, friends can swap tags and transform each other's StackChan into their own design — an exchange of self-expression through StackChan.
 
+## System overview
+
+![Kisekae-chan system overview](images/04-system-diagram.png)
+
+*A stock StackChan kit + off-the-shelf NFC tags — no custom circuitry. (Use this as the "Schematics" image if the form asks for one.)*
+
 ## How I use the M5Stack Controller
 
 The entire project runs on the M5Stack **StackChan** kit — nothing else. Built on StackChan's onboard hardware and the official M5Stack open-source StackChan firmware, the **CoreS3 (ESP32-S3)** does all of this:

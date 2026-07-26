@@ -20,6 +20,10 @@ Hold up one tag and three things happen at once:
 
 Take the tag away and it's back to normal. Steps 1–2 work fully offline (only the AI reaction needs a connection). And because a tag is physical, you can hand it to a friend and transform *their* StackChan into your design.
 
+## System overview
+
+![Kisekae-chan system overview](docs/images/04-system-diagram.png)
+
 ## What's in this fork
 
 | Path | What it is |
