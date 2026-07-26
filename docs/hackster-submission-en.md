@@ -1,4 +1,6 @@
-# Kisekae-chan — hold up a tag to transform, hand it over to connect
+# Kisekae-chan
+
+### NFC × StackChan  ~ Dress up your StackChan! ~
 
 *Draw your own tag, hand it to a friend, show it off. An NFC costume system that turns StackChan into a way to communicate.*
 

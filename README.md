@@ -1,4 +1,6 @@
-# Kisekae-chan — hold up a tag to transform, hand it over to connect
+# Kisekae-chan
+
+### NFC × StackChan  ~ Dress up your StackChan! ~
 
 *Draw your own pixel-art costume on your phone, write it to a cheap NFC tag, and hold it to StackChan — the art overlays on its face, the body LEDs light up to match, and the AI reacts to a line you embedded. It all fits in a single **504-byte** tag, and works offline.*
 
