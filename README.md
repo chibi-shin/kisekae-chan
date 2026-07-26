@@ -32,6 +32,7 @@ Take the tag away and it's back to normal. Steps 1–2 work fully offline (only 
 | [`firmware/main/stackchan/`](firmware/main/stackchan/) | Tag parsing (`rfid/`), on-face overlay (`overlay/`), LED patterns (`modifiers/neon_pattern.h`) |
 | [`docs/nfc-tag-system.md`](docs/nfc-tag-system.md) | Design write-up: the 504-byte format, LED design, war stories (日本語) |
 | [`docs/hackster-submission-en.md`](docs/hackster-submission-en.md) | Project write-up (English) |
+| [`hardware/`](hardware/) | 3D-printable costume parts (e.g. the brick hat), CC BY 4.0 |
 
 **Hardware:** a stock **M5Stack StackChan** kit (CoreS3 / ESP32-S3) + off-the-shelf **NTAG215** tags + an NFC-capable phone to author them. No extra electronics.
 
