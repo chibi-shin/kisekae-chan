@@ -27,9 +27,13 @@ Fork additions
     plus integration into the avatar / AI-agent apps and the HAL.
   - A Kconfig option (STACKCHAN_DISABLE_AUTO_OTA) to stop custom builds from
     being overwritten by the official auto-OTA on boot.
+  - 3D-printable costume parts under hardware/ (e.g. the brick hat).
 
 Both the base project and the fork additions are provided under the MIT
 License. See LICENSE for the full text.
+
+Exception: the 3D models under hardware/ are licensed under CC BY 4.0
+(https://creativecommons.org/licenses/by/4.0/), not MIT. See hardware/README.md.
 
 If you build something with the tag system, a mention or a hello on X
 (@chibishin5) is always welcome — it is appreciated, not required.
